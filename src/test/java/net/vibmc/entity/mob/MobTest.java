@@ -320,6 +320,29 @@ class MobTest {
     }
 
     @Test
+    void endermenCannotFitThroughTwoBlockDoorways() throws Exception {
+        World world = new World(42L, "enderman-door-collision-test");
+        for (int x = 8; x <= 9; x++) {
+            world.setBlockAt(x, 69, 8, Blocks.STONE);
+        }
+        // Two blocks of open space (y=70 and y=71) with a lintel at y=72.
+        world.setBlockAt(9, 72, 8, Blocks.STONE);
+
+        Mob zombie = new Mob(world, MobType.ZOMBIE, 8.5, 70, 8.5);
+        Mob enderman = new Mob(world, MobType.ENDERMAN, 8.5, 70, 8.5);
+        Method moveHorizontal = Mob.class.getDeclaredMethod("moveHorizontal", double.class, double.class);
+        moveHorizontal.setAccessible(true);
+
+        moveHorizontal.invoke(zombie, 1.0, 0.0);
+        moveHorizontal.invoke(enderman, 1.0, 0.0);
+
+        assertTrue(zombie.getX() > 9.4, "short mob could not use the doorway");
+        assertTrue(enderman.getX() < 8.75,
+                "three-block enderman squeezed through a two-block doorway: x=" + enderman.getX());
+        assertEquals(70.0, enderman.getY(), "enderman climbed over the doorway lintel");
+    }
+
+    @Test
     void mobsMoveAtSurvivalPaceInsteadOfSprinting() throws Exception {
         World world = new World(42L, "mob-movement-pace-test");
         Mob zombie = new Mob(world, MobType.ZOMBIE, 8.5, 70, 8.5);

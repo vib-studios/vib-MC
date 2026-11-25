@@ -161,7 +161,7 @@ public final class MobManager {
 
             MobType type = pickType(world, monsters, animals, hostileCount >= MAX_HOSTILE_PER_WORLD);
             if (type == null) continue;
-            if (!isValidSpawn(world, x, z)) continue;
+            if (!isValidSpawn(world, type, x, z)) continue;
             spawnAtSurface(world, type, x, z);
             if (type.hostile()) hostileCount++;
             total++;
@@ -183,15 +183,16 @@ public final class MobManager {
         return candidates.get(random.nextInt(candidates.size()));
     }
 
-    private static boolean isValidSpawn(World world, int x, int z) {
+    private static boolean isValidSpawn(World world, MobType type, int x, int z) {
         int y = world.findSafeSpawnY(x, z);
         WrappedBlockState floor = world.getBlockAt(x, y - 1, z);
-        WrappedBlockState standing = world.getBlockAt(x, y, z);
-        WrappedBlockState head = world.getBlockAt(x, y + 1, z);
-        return floor != null && !Blocks.same(floor, Blocks.AIR)
-                && !Blocks.same(floor, Blocks.LAVA) && !Blocks.same(floor, Blocks.WATER)
-                && standing != null && Blocks.same(standing, Blocks.AIR)
-                && head != null && Blocks.same(head, Blocks.AIR);
+        if (floor == null || Blocks.same(floor, Blocks.AIR)
+                || Blocks.same(floor, Blocks.LAVA) || Blocks.same(floor, Blocks.WATER)) return false;
+        for (int offset = 0; offset < Mob.requiredHeadroom(type); offset++) {
+            WrappedBlockState block = world.getBlockAt(x, y + offset, z);
+            if (block == null || !Blocks.same(block, Blocks.AIR)) return false;
+        }
+        return true;
     }
 
     /** Spawns the Ender Dragon in the End, once, as the survival boss encounter. */

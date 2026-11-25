@@ -60,6 +60,9 @@ public class Mob extends Entity {
     private static final double MOB_RADIUS = 0.3;
     private static final double FLYING_RADIUS = 0.45;
     private static final double MOB_HEIGHT = 1.8;
+    private static final double ENDERMAN_HEIGHT = 2.9;
+    private static final double MOB_EYE_HEIGHT = 1.6;
+    private static final double ENDERMAN_EYE_HEIGHT = 2.55;
     private static final double COLLISION_STEP = 0.2;
     private static final double LINE_OF_SIGHT_STEP = 0.25;
     private static final double PASSIVE_FLEE_SPEED = 1.4;
@@ -114,6 +117,11 @@ public class Mob extends Entity {
     }
 
     public MobType type() { return type; }
+
+    /** Number of air blocks needed above the floor to spawn a type without trapping it. */
+    public static int requiredHeadroom(MobType type) {
+        return type == MobType.ENDERMAN ? 3 : 2;
+    }
 
     @Override
     public boolean isPlayer() { return false; }
@@ -263,7 +271,7 @@ public class Mob extends Entity {
         double dz = Math.cos(yaw) * cosPitch;
 
         double tx = x - player.getX();
-        double ty = y + 1.8 - (player.getY() + 1.62);
+        double ty = y + mobEyeHeight() - (player.getY() + 1.62);
         double tz = z - player.getZ();
         double length = Math.sqrt(tx * tx + ty * ty + tz * tz);
         if (length < 0.001) return true;
@@ -305,7 +313,7 @@ public class Mob extends Entity {
      */
     private boolean hasLineOfSight(ServerPlayer player) {
         if (player == null || player.getWorld() != world) return false;
-        double sx = x, sy = y + 1.6, sz = z;
+        double sx = x, sy = y + mobEyeHeight(), sz = z;
         double tx = player.getX(), ty = player.getY() + 1.62, tz = player.getZ();
         double dx = tx - sx, dy = ty - sy, dz = tz - sz;
         int steps = (int) Math.ceil(Math.max(Math.max(Math.abs(dx), Math.abs(dy)), Math.abs(dz))
@@ -454,14 +462,18 @@ public class Mob extends Entity {
         return moved;
     }
 
-    /** Checks the centre and four corners at both foot and head height, not just one point. */
+    /** Checks the centre and four corners at every block layer the mob's body occupies. */
     private boolean canOccupy(double bx, double by, double bz) {
         double radius = mobRadius();
         double[] offsets = {-radius, 0.0, radius};
-        for (double ox : offsets) {
-            for (double oz : offsets) {
-                if (isSolid(bx + ox, by + 0.001, bz + oz)) return false;
-                if (isSolid(bx + ox, by + MOB_HEIGHT - 0.001, bz + oz)) return false;
+        int startY = (int) Math.floor(by + 0.001);
+        int endY = (int) Math.floor(by + mobHeight() - 0.001);
+        for (int blockY = startY; blockY <= endY; blockY++) {
+            double sampleY = blockY + 0.5;
+            for (double ox : offsets) {
+                for (double oz : offsets) {
+                    if (isSolid(bx + ox, sampleY, bz + oz)) return false;
+                }
             }
         }
         return true;
@@ -481,6 +493,15 @@ public class Mob extends Entity {
 
     private double mobRadius() {
         return type.flying() ? FLYING_RADIUS : MOB_RADIUS;
+    }
+
+    /** Endermen are three blocks tall, so a two-block doorway is not a valid opening. */
+    private double mobHeight() {
+        return type == MobType.ENDERMAN ? ENDERMAN_HEIGHT : MOB_HEIGHT;
+    }
+
+    private double mobEyeHeight() {
+        return type == MobType.ENDERMAN ? ENDERMAN_EYE_HEIGHT : MOB_EYE_HEIGHT;
     }
 
     private void tickGravity() {
