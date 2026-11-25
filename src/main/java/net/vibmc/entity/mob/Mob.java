@@ -56,6 +56,14 @@ public class Mob extends Entity {
     private static final double VIEW_RADIUS = 48.0;
     private static final double VIEW_RADIUS_SQ = VIEW_RADIUS * VIEW_RADIUS;
     private static final int DESPAWN_DISTANCE_SQ = 96 * 96;
+    private static final double MOB_RADIUS = 0.3;
+    private static final double FLYING_RADIUS = 0.45;
+    private static final double MOB_HEIGHT = 1.8;
+    private static final double COLLISION_STEP = 0.2;
+    private static final double PASSIVE_FLEE_SPEED = 1.4;
+    private static final int PASSIVE_FLEE_TICKS = 80;
+    private static final int PASSIVE_CALM_TICKS = 100;
+    private static final double PASSIVE_NOTICE_RANGE_SQ = 6.0 * 6.0;
 
     private final MobType type;
     private final Set<UUID> viewers = new HashSet<>();
@@ -63,6 +71,9 @@ public class Mob extends Entity {
 
     private ServerPlayer target;
     private ServerPlayer killer;
+    private ServerPlayer fleeTarget;
+    private int fleeTicks;
+    private int calmTicks;
     private int thinkTimer;
     private int attackCooldown;
     private int ambientTimer;
@@ -109,6 +120,13 @@ public class Mob extends Entity {
         if (!isAlive() || amount <= 0 || !Float.isFinite(amount)) return false;
         if (attacker != null) {
             killer = attacker;
+            if (type.behavior() == MobType.Behavior.PASSIVE) {
+                // A hit starts a short panic, not a permanent vendetta. The attacker is still
+                // remembered as the killer for drops after the animal has calmed down.
+                fleeTarget = attacker;
+                fleeTicks = PASSIVE_FLEE_TICKS + RANDOM.nextInt(40);
+                calmTicks = 0;
+            }
             // An enderman that is hit stays angry, even if the player later looks away.
             if (type.behavior() == MobType.Behavior.TELEPORT) {
                 provoked = true;
@@ -149,6 +167,7 @@ public class Mob extends Entity {
         if (!alive || world == null) return;
         if (attackCooldown > 0) attackCooldown--;
         if (teleportCooldown > 0) teleportCooldown--;
+        tickFleeTimers();
         if (ambientTimer-- <= 0) {
             ambientTimer = 80 + RANDOM.nextInt(120);
             if (type.ambientSound() != null) {
@@ -267,16 +286,16 @@ public class Mob extends Entity {
                 }
             }
         } else if (type.behavior() == MobType.Behavior.PASSIVE) {
-            // Once hurt, an animal keeps running from that player no matter how far away they
-            // get. Nearby players also make skittish animals move away before any damage.
+            // A hurt animal flees for a few seconds, then calms down. Unhurt animals only
+            // notice players who come close, and even then they settle after a short panic.
             ServerPlayer threat = passiveThreat();
             if (threat != null) {
                 double dx = x - threat.getX();
                 double dz = z - threat.getZ();
                 double len = Math.sqrt(dx * dx + dz * dz);
                 if (len > 0.001) {
-                    mx = dx / len * type.moveSpeed() * 2.0;
-                    mz = dz / len * type.moveSpeed() * 2.0;
+                    mx = dx / len * type.moveSpeed() * PASSIVE_FLEE_SPEED;
+                    mz = dz / len * type.moveSpeed() * PASSIVE_FLEE_SPEED;
                 }
             } else if (RANDOM.nextInt(80) == 0) {
                 double angle = RANDOM.nextDouble() * Math.PI * 2;
@@ -285,11 +304,15 @@ public class Mob extends Entity {
             }
         }
 
-        // Keep natural spawns from wandering to the other side of the world.
+        // Keep natural spawns from wandering to the other side of the world, but never let the
+        // correction turn into a faster-than-normal sprint back home.
         double homeDx = x - homeX, homeDz = z - homeZ;
-        if (homeDx * homeDx + homeDz * homeDz > 64 * 64 && target == null) {
-            mx -= homeDx * 0.01;
-            mz -= homeDz * 0.01;
+        double homeDistanceSq = homeDx * homeDx + homeDz * homeDz;
+        if (homeDistanceSq > 64 * 64 && target == null) {
+            double homeDistance = Math.sqrt(homeDistanceSq);
+            double pull = Math.min(type.moveSpeed(), homeDistance * 0.01);
+            mx -= homeDx / homeDistance * pull;
+            mz -= homeDz / homeDistance * pull;
         }
 
         if (mx != 0 || mz != 0) {
@@ -306,12 +329,29 @@ public class Mob extends Entity {
         }
     }
 
+    /** Panic decays so a passive mob does not run from the same player forever. */
+    private void tickFleeTimers() {
+        if (fleeTarget != null && (!fleeTarget.isAlive() || fleeTarget.getWorld() != world)) {
+            fleeTarget = null;
+            fleeTicks = 0;
+        }
+        if (fleeTicks > 0 && --fleeTicks == 0) {
+            fleeTarget = null;
+            calmTicks = PASSIVE_CALM_TICKS + RANDOM.nextInt(40);
+        }
+        if (calmTicks > 0) calmTicks--;
+    }
+
     private ServerPlayer passiveThreat() {
-        if (killer != null && killer.isAlive() && killer.getWorld() == world) return killer;
+        if (calmTicks > 0) return null;
+        if (fleeTicks > 0 && fleeTarget != null && fleeTarget.isAlive()
+                && fleeTarget.getWorld() == world) {
+            return fleeTarget;
+        }
         VibMC server = VibMC.getInstance();
         if (server == null) return null;
         ServerPlayer nearest = null;
-        double best = 8.0 * 8.0;
+        double best = PASSIVE_NOTICE_RANGE_SQ;
         for (ServerPlayer player : server.getPlayerManager().getOnlinePlayers()) {
             if (!player.isAlive() || !player.isInWorld() || player.getWorld() != world) continue;
             if (player.getGameModeEnum() == net.vibmc.player.GameMode.SPECTATOR
@@ -325,28 +365,71 @@ public class Mob extends Entity {
         return nearest;
     }
 
-    /** Horizontal movement with axis separation and a one-block step-up for stairs/slabs. */
+    /** Radius-aware movement with swept steps, axis separation, and a single-block step-up. */
     private void moveHorizontal(double mx, double mz) {
+        int steps = Math.max(1,
+                (int) Math.ceil(Math.max(Math.abs(mx), Math.abs(mz)) / COLLISION_STEP));
+        double stepX = mx / steps, stepZ = mz / steps;
+        for (int step = 0; step < steps; step++) {
+            if (!moveHorizontalStep(stepX, stepZ)) break;
+        }
+    }
+
+    private boolean moveHorizontalStep(double mx, double mz) {
         double nx = x + mx, nz = z + mz;
-        if (canStand(nx, y, nz)) {
+        if (canOccupy(nx, y, nz)) {
             x = nx;
             z = nz;
-            return;
+            return true;
         }
-        if (canStand(nx, y + 1.0, nz) && canStand(x, y + 1.0, z)) {
+        if (!type.flying() && hasSupportAt(y) && canOccupy(x, y + 1.0, z)
+                && canOccupy(nx, y + 1.0, nz)) {
             x = nx;
             y += 1.0;
             z = nz;
             verticalVelocity = 0;
             onGround = true;
-            return;
+            return true;
         }
-        if (canStand(nx, y, z)) x = nx;
-        if (canStand(x, y, nz)) z = nz;
+        boolean moved = false;
+        if (mx != 0 && canOccupy(nx, y, z)) {
+            x = nx;
+            moved = true;
+        }
+        if (mz != 0 && canOccupy(x, y, nz)) {
+            z = nz;
+            moved = true;
+        }
+        return moved;
     }
 
-    private boolean canStand(double bx, double by, double bz) {
-        return !isSolid(bx, by, bz) && !isSolid(bx, by + 1.0, bz);
+    /** Checks the centre and four corners at both foot and head height, not just one point. */
+    private boolean canOccupy(double bx, double by, double bz) {
+        double radius = mobRadius();
+        double[] offsets = {-radius, 0.0, radius};
+        for (double ox : offsets) {
+            for (double oz : offsets) {
+                if (isSolid(bx + ox, by + 0.001, bz + oz)) return false;
+                if (isSolid(bx + ox, by + MOB_HEIGHT - 0.001, bz + oz)) return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean hasSupportAt(double by) {
+        double radius = mobRadius();
+        double checkY = by - 0.01;
+        if (isSolid(x, checkY, z)) return true;
+        for (double ox : new double[]{-radius, radius}) {
+            for (double oz : new double[]{-radius, radius}) {
+                if (isSolid(x + ox, checkY, z + oz)) return true;
+            }
+        }
+        return false;
+    }
+
+    private double mobRadius() {
+        return type.flying() ? FLYING_RADIUS : MOB_RADIUS;
     }
 
     private void tickGravity() {
@@ -355,7 +438,7 @@ public class Mob extends Entity {
             return;
         }
         int floorY = (int) Math.floor(y - 0.05);
-        if (isSolid(x, floorY, z) && y <= floorY + 1.02) {
+        if (hasSupportAt(y) && y <= floorY + 1.02) {
             y = floorY + 1.0;
             verticalVelocity = 0;
             onGround = true;
@@ -365,7 +448,7 @@ public class Mob extends Entity {
         verticalVelocity = Math.max(-1.2, verticalVelocity - 0.08);
         double nextY = Math.max(-64, y + verticalVelocity);
         int nextFloorY = (int) Math.floor(nextY - 0.05);
-        if (verticalVelocity < 0 && isSolid(x, nextFloorY, z) && nextY <= nextFloorY + 1.0) {
+        if (verticalVelocity < 0 && hasSupportAt(nextY) && nextY <= nextFloorY + 1.0) {
             y = nextFloorY + 1.0;
             verticalVelocity = 0;
             onGround = true;
@@ -423,9 +506,9 @@ public class Mob extends Entity {
         double d = distanceSq(target);
         if (type.behavior() == MobType.Behavior.RANGED || type.behavior() == MobType.Behavior.DRAGON) {
             if (d > 256 || d < 4) return;
+            startAttackCooldown();
             Effects.swing(world, x, y, z, entityId, InteractionHand.MAIN_HAND);
             fireProjectile();
-            attackCooldown = Math.max(10, type.attackInterval());
             return;
         }
         if (d > 4.0) return;
@@ -438,17 +521,24 @@ public class Mob extends Entity {
             return;
         }
         if (type.attackDamage() <= 0) return;
+        // Start the cooldown even when the player has invulnerability frames. Without this, a
+        // blocked hit retries every tick and spams swings as soon as the frames expire.
+        startAttackCooldown();
         float damage = type.attackDamage();
         Effects.swing(world, x, y, z, entityId, InteractionHand.MAIN_HAND);
         if (target.hurt(damage, net.vibmc.entity.DamageSource.MOB, type.displayName())) {
             double dx = target.getX() - x, dz = target.getZ() - z;
             double len = Math.sqrt(dx * dx + dz * dz);
-            if (len > 0.001) {
+            if (len > 0.001 && target.getUser() != null) {
                 target.getUser().sendPacket(new WrapperPlayServerEntityVelocity(target.getEntityId(),
                         new Vector3d(dx / len * 0.35, 0.32, dz / len * 0.35)));
             }
-            attackCooldown = Math.max(10, type.attackInterval());
         }
+    }
+
+    /** Cooldown is set one tick higher because {@link #tick()} decrements it before attacking. */
+    private void startAttackCooldown() {
+        attackCooldown = Math.max(1, type.attackInterval()) + 1;
     }
 
     private void fireProjectile() {

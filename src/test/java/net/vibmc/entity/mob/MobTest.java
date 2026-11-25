@@ -298,4 +298,94 @@ class MobTest {
         assertTrue(Blocks.same(world.getBlockAt(8, 69, 8), Blocks.DIRT),
                 "grazing sheep did not turn grass into dirt");
     }
+
+    @Test
+    void mobsDoNotPhaseThroughSolidWalls() throws Exception {
+        World world = new World(42L, "mob-wall-collision-test");
+        for (int z = 6; z <= 11; z++) {
+            world.setBlockAt(8, 69, z, Blocks.STONE);
+            world.setBlockAt(9, 69, z, Blocks.STONE);
+            world.setBlockAt(9, 70, z, Blocks.STONE);
+            world.setBlockAt(9, 71, z, Blocks.STONE);
+        }
+        Mob mob = new Mob(world, MobType.ZOMBIE, 8.5, 70, 8.5);
+
+        Method moveHorizontal = Mob.class.getDeclaredMethod("moveHorizontal", double.class, double.class);
+        moveHorizontal.setAccessible(true);
+        for (int i = 0; i < 30; i++) moveHorizontal.invoke(mob, 0.2, 0.0);
+
+        assertTrue(mob.getX() < 8.75, "mob walked through a two-block wall: x=" + mob.getX());
+        assertEquals(70.0, mob.getY(), "mob climbed a two-block wall");
+    }
+
+    @Test
+    void mobsMoveAtSurvivalPaceInsteadOfSprinting() throws Exception {
+        World world = new World(42L, "mob-movement-pace-test");
+        Mob zombie = new Mob(world, MobType.ZOMBIE, 8.5, 70, 8.5);
+        ServerPlayer player = new ServerPlayer(world, null, "Tester", UUID.randomUUID());
+        player.setPosition(30.5, 70, 8.5);
+
+        Field target = Mob.class.getDeclaredField("target");
+        target.setAccessible(true);
+        target.set(zombie, player);
+        Method move = Mob.class.getDeclaredMethod("move");
+        move.setAccessible(true);
+        for (int tick = 0; tick < 20; tick++) move.invoke(zombie);
+
+        double travelled = zombie.getX() - 8.5;
+        assertTrue(travelled > 0.5, "mob did not chase its target");
+        assertTrue(travelled <= 4.0, "mob moved too fast: " + travelled + " blocks in 20 ticks");
+    }
+
+    @Test
+    void mobsWaitBetweenMeleeHits() throws Exception {
+        World world = new World(42L, "mob-melee-cadence-test");
+        world.setBlockAt(8, 69, 8, Blocks.STONE);
+        Mob zombie = new Mob(world, MobType.ZOMBIE, 8.5, 70, 8.5);
+        world.addEntity(zombie);
+        ServerPlayer player = new ServerPlayer(world, null, "Tester", UUID.randomUUID());
+        player.setPosition(8.5, 70, 9.5);
+        world.addEntity(player);
+
+        Field target = Mob.class.getDeclaredField("target");
+        target.setAccessible(true);
+        target.set(zombie, player);
+        Field thinkTimer = Mob.class.getDeclaredField("thinkTimer");
+        thinkTimer.setAccessible(true);
+        thinkTimer.setInt(zombie, 1000);
+
+        int hits = 0;
+        float previous = player.getHealth();
+        for (int tick = 0; tick < 50; tick++) {
+            zombie.tick();
+            player.tick();
+            if (player.getHealth() < previous) hits++;
+            previous = player.getHealth();
+        }
+
+        assertTrue(hits >= 2, "zombie never landed repeated hits");
+        assertTrue(hits <= 3, "zombie hit " + hits + " times in 50 ticks");
+    }
+
+    @Test
+    void hurtPassiveAnimalsCalmDownAfterTheirPanicTimer() throws Exception {
+        World world = new World(42L, "passive-calm-test");
+        Mob sheep = new Mob(world, MobType.SHEEP, 8.5, 70, 8.5);
+        ServerPlayer player = new ServerPlayer(world, null, "Tester", UUID.randomUUID());
+        player.setPosition(38.5, 70, 8.5);
+
+        sheep.hurt(1.0f, player);
+        Method passiveThreat = Mob.class.getDeclaredMethod("passiveThreat");
+        passiveThreat.setAccessible(true);
+        assertSame(player, passiveThreat.invoke(sheep), "hurt animal did not panic");
+
+        Field fleeTicks = Mob.class.getDeclaredField("fleeTicks");
+        fleeTicks.setAccessible(true);
+        fleeTicks.setInt(sheep, 0);
+        Field calmTicks = Mob.class.getDeclaredField("calmTicks");
+        calmTicks.setAccessible(true);
+        calmTicks.setInt(sheep, 100);
+
+        assertNull(passiveThreat.invoke(sheep), "animal kept fleeing after its panic expired");
+    }
 }
