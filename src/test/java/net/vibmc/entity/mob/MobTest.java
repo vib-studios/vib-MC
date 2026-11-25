@@ -414,8 +414,8 @@ class MobTest {
     }
 
     @Test
-    void unhurtPassiveAnimalsFleePlayersThatComeClose() throws Exception {
-        World world = new World(42L, "passive-proximity-flee-test");
+    void unhurtPassiveAnimalsIgnorePlayersThatComeClose() throws Exception {
+        World world = new World(42L, "passive-proximity-test");
         world.setBlockAt(8, 69, 8, Blocks.STONE);
         Mob sheep = new Mob(world, MobType.SHEEP, 8.5, 70, 8.5);
         ServerPlayer player = new ServerPlayer(world, null, "Tester", UUID.randomUUID());
@@ -424,13 +424,10 @@ class MobTest {
 
         Method passiveThreat = Mob.class.getDeclaredMethod("passiveThreat");
         passiveThreat.setAccessible(true);
-        assertSame(player, passiveThreat.invoke(sheep), "an unhurt animal ignored a nearby player");
+        assertNull(passiveThreat.invoke(sheep), "an unhurt animal fled from a nearby player");
 
-        double before = sheep.getX();
-        Method move = Mob.class.getDeclaredMethod("move");
-        move.setAccessible(true);
-        move.invoke(sheep);
-
-        assertTrue(sheep.getX() < before, "the animal did not run away without being hit");
+        Field fleeTicks = Mob.class.getDeclaredField("fleeTicks");
+        fleeTicks.setAccessible(true);
+        assertEquals(0, fleeTicks.getInt(sheep), "proximity started a panic without damage");
     }
 }

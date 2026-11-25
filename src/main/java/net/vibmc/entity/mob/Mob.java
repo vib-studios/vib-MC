@@ -64,7 +64,6 @@ public class Mob extends Entity {
     private static final double PASSIVE_FLEE_SPEED = 1.4;
     private static final int PASSIVE_FLEE_TICKS = 80;
     private static final int PASSIVE_CALM_TICKS = 100;
-    private static final double PASSIVE_NOTICE_RANGE_SQ = 8.0 * 8.0;
 
     private final MobType type;
     private final Set<UUID> viewers = new HashSet<>();
@@ -302,8 +301,8 @@ public class Mob extends Entity {
                 }
             }
         } else if (type.behavior() == MobType.Behavior.PASSIVE) {
-            // A hurt animal flees for a few seconds, then calms down. Unhurt animals only
-            // notice players who come close, and even then they settle after a short panic.
+            // Only a hit animal flees. Proximity alone does not start a panic, so walking past
+            // an unhurt sheep leaves it alone; a hit one still runs for a few seconds.
             ServerPlayer threat = passiveThreat();
             if (threat != null) {
                 double dx = x - threat.getX();
@@ -359,8 +358,8 @@ public class Mob extends Entity {
     }
 
     /**
-     * Animals notice a nearby player on their own. The panic timer keeps them running for a
-     * short while even after that player steps back out of notice range.
+     * Only damage starts a panic. Proximity is deliberately ignored; the timer simply keeps a
+     * hit animal running briefly and then lets it calm down.
      */
     private ServerPlayer passiveThreat() {
         if (calmTicks > 0) return null;
@@ -368,23 +367,7 @@ public class Mob extends Entity {
                 && fleeTarget.getWorld() == world) {
             return fleeTarget;
         }
-        ServerPlayer nearest = null;
-        double best = PASSIVE_NOTICE_RANGE_SQ;
-        for (ServerPlayer player : playersInWorld()) {
-            if (player.getGameModeEnum() == net.vibmc.player.GameMode.SPECTATOR
-                    || player.getGameModeEnum() == net.vibmc.player.GameMode.CREATIVE) continue;
-            double d = distanceSq(player);
-            if (d < best) {
-                best = d;
-                nearest = player;
-            }
-        }
-        if (nearest != null) {
-            fleeTarget = nearest;
-            fleeTicks = PASSIVE_FLEE_TICKS;
-            calmTicks = 0;
-        }
-        return nearest;
+        return null;
     }
 
     /** Radius-aware movement with swept steps, axis separation, and a single-block step-up. */
