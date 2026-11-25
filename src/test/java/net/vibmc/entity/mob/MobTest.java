@@ -502,6 +502,8 @@ class MobTest {
         explode.invoke(creeper);
         assertEquals(before, player.getHealth(), "creeper explosion damage passed through a wall");
 
+        // The blast clears its own radius; put the wall back for the projectile check.
+        world.setBlockAt(8, 71, 9, Blocks.STONE);
         MobProjectile projectile = new MobProjectile(world, shooter, player,
                 EntityTypes.ARROW, 4.0f);
         world.addEntity(projectile);
@@ -559,5 +561,74 @@ class MobTest {
 
         assertFalse(enderman.isProvoked(), "enderman stayed angry after its provoker left");
         assertNull(enderman.target(), "enderman retargeted an unprovoked bystander");
+    }
+
+    @Test
+    void creeperExplosionsBreakBlocksAndKnockPlayersBack() throws Exception {
+        World world = new World(42L, "creeper-explosion-world-test");
+        for (int z = 8; z <= 12; z++) world.setBlockAt(8, 69, z, Blocks.STONE);
+        world.setBlockAt(9, 69, 8, Blocks.STONE);
+        world.setBlockAt(9, 70, 8, Blocks.STONE);
+        Mob creeper = new Mob(world, MobType.CREEPER, 8.5, 70, 8.5);
+        ServerPlayer player = new ServerPlayer(world, null, "Tester", UUID.randomUUID());
+        player.setPosition(8.5, 70, 10.0);
+        world.addEntity(player);
+
+        Method explode = Mob.class.getDeclaredMethod("explode");
+        explode.setAccessible(true);
+        float beforeHealth = player.getHealth();
+        double beforeZ = player.getZ();
+
+        explode.invoke(creeper);
+
+        assertTrue(Blocks.same(world.getBlockAt(9, 70, 8), Blocks.AIR),
+                "explosion left a block standing inside its radius");
+        assertTrue(player.getHealth() < beforeHealth, "explosion did not damage the player");
+        assertTrue(player.getZ() > beforeZ + 0.1, "explosion did not knock the player away");
+    }
+
+    @Test
+    void explodingCreepersDropLoot() throws Exception {
+        World world = new World(42L, "creeper-explosion-loot-test");
+        ServerPlayer player = new ServerPlayer(world, null, "Tester", UUID.randomUUID());
+        player.setPosition(38.5, 70, 38.5);
+        world.addEntity(player);
+
+        Field killer = Mob.class.getDeclaredField("killer");
+        killer.setAccessible(true);
+        Field fuse = Mob.class.getDeclaredField("explodeFuse");
+        fuse.setAccessible(true);
+        boolean dropped = false;
+        for (int attempt = 0; attempt < 20 && !dropped; attempt++) {
+            Mob creeper = new Mob(world, MobType.CREEPER, 8.5 + attempt, 70, 8.5);
+            killer.set(creeper, player);
+            fuse.setInt(creeper, 1);
+            creeper.tick();
+            dropped = world.getEntities().stream()
+                    .anyMatch(entity -> entity instanceof ItemEntity
+                            && ((ItemEntity) entity).stack().getType() == ItemTypes.GUNPOWDER);
+        }
+        assertTrue(dropped, "a primed creeper never dropped gunpowder when it exploded");
+    }
+
+    @Test
+    void endermenAreHurtByRainAndWater() throws Exception {
+        Method updateEnvironment = Mob.class.getDeclaredMethod("updateEnvironment");
+        updateEnvironment.setAccessible(true);
+
+        World rainWorld = new World(42L, "enderman-rain-test");
+        rainWorld.weatherSystem().setWeather("rain");
+        rainWorld.setBlockAt(8, 99, 8, Blocks.STONE);
+        Mob rainedOn = new Mob(rainWorld, MobType.ENDERMAN, 8.5, 100, 8.5);
+        float rainBefore = rainedOn.getHealth();
+        for (int tick = 0; tick < 25; tick++) updateEnvironment.invoke(rainedOn);
+        assertTrue(rainedOn.getHealth() < rainBefore, "rain did not hurt the enderman");
+
+        World waterWorld = new World(42L, "enderman-water-test");
+        Mob submerged = new Mob(waterWorld, MobType.ENDERMAN, 8.5, 70, 8.5);
+        waterWorld.setBlockAt(8, 70, 8, Blocks.WATER);
+        float waterBefore = submerged.getHealth();
+        for (int tick = 0; tick < 25; tick++) updateEnvironment.invoke(submerged);
+        assertTrue(submerged.getHealth() < waterBefore, "water did not hurt the enderman");
     }
 }

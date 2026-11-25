@@ -86,6 +86,7 @@ public class Mob extends Entity {
     private int teleportCooldown;
     private int despawnTicks;
     private int fireTicks;
+    private int environmentDamageTimer;
     private int grazeTimer = 100 + RANDOM.nextInt(200);
     private int idleLookTimer = 40 + RANDOM.nextInt(80);
     private float headYaw;
@@ -535,13 +536,30 @@ public class Mob extends Entity {
         return Blocks.isSolid(state);
     }
 
-    /** Undead mobs burn whenever they are exposed to daylight, target or no target. */
+    /**
+     * Undead mobs burn in daylight. Endermen, as in vanilla, are hurt by rain and by standing
+     * in water; an exogenous hit must not mark a player as their provoker.
+     */
     private void updateEnvironment() {
-        boolean undead = type == MobType.ZOMBIE || type == MobType.SKELETON;
         boolean exposed = world.environment() == WorldEnvironment.OVERWORLD
-                && world.timeSystem().timeOfDay() < 12000
                 && world.getHighestBlockY((int) Math.floor(x), (int) Math.floor(z)) < y;
-        if (undead && exposed) {
+        if (type == MobType.ENDERMAN) {
+            boolean inWater = Blocks.isWater(world.getBlockAt((int) Math.floor(x),
+                    (int) Math.floor(y + 0.5), (int) Math.floor(z)));
+            boolean inRain = exposed && !"clear".equals(world.weatherSystem().weather());
+            if (inWater || inRain) {
+                if (++environmentDamageTimer >= 20) {
+                    environmentDamageTimer = 0;
+                    hurt(1.0f, null);
+                }
+            } else {
+                environmentDamageTimer = 0;
+            }
+            return;
+        }
+
+        boolean undead = type == MobType.ZOMBIE || type == MobType.SKELETON;
+        if (undead && exposed && world.timeSystem().timeOfDay() < 12000) {
             setOnFire(true);
             if (++fireTicks % 20 == 0) hurt(1.0f, null);
         } else {
@@ -593,6 +611,9 @@ public class Mob extends Entity {
             if (explodeFuse < 0) {
                 explodeFuse = 30;
                 hissTimer = 0;
+                // The creeper was primed by getting close to this player, so that player is the
+                // killer even though they never landed a direct hit.
+                killer = target;
                 // The fuse state is what actually expands the creeper model on the client;
                 // without this metadata the client only sees the sound and never swells.
                 broadcastMetadata();
@@ -607,13 +628,47 @@ public class Mob extends Entity {
         float damage = type.attackDamage();
         Effects.swing(world, x, y, z, entityId, InteractionHand.MAIN_HAND);
         if (target.hurt(damage, net.vibmc.entity.DamageSource.MOB, type.displayName())) {
-            double dx = target.getX() - x, dz = target.getZ() - z;
-            double len = Math.sqrt(dx * dx + dz * dz);
-            if (len > 0.001 && target.getUser() != null) {
-                target.getUser().sendPacket(new WrapperPlayServerEntityVelocity(target.getEntityId(),
-                        new Vector3d(dx / len * 0.35, 0.32, dz / len * 0.35)));
+            knockback(target, 0.35, 0.32);
+        }
+    }
+
+    /**
+     * Pushes a player away both authoritatively and on the client. Sending only a velocity packet
+     * leaves the server position unchanged, which makes knockback look absent a tick later.
+     */
+    private void knockback(ServerPlayer player, double horizontal, double vertical) {
+        double dx = player.getX() - x, dz = player.getZ() - z;
+        double length = Math.sqrt(dx * dx + dz * dz);
+        if (length < 0.001) {
+            dx = Math.cos(Math.toRadians(yaw));
+            dz = Math.sin(Math.toRadians(yaw));
+            length = 1.0;
+        }
+        double kx = dx / length * horizontal, kz = dz / length * horizontal;
+        double moved = 1.0;
+        while (moved >= 0.25) {
+            double nx = player.getX() + kx * moved;
+            double nz = player.getZ() + kz * moved;
+            if (!playerBlocked(nx, player.getY(), nz)) {
+                player.setPosition(nx, player.getY(), nz);
+                break;
+            }
+            moved -= 0.25;
+        }
+        if (player.getUser() != null) {
+            player.getUser().sendPacket(new WrapperPlayServerEntityVelocity(player.getEntityId(),
+                    new Vector3d(kx, vertical, kz)));
+        }
+    }
+
+    private boolean playerBlocked(double bx, double by, double bz) {
+        for (double ox : new double[]{-0.3, 0.0, 0.3}) {
+            for (double oz : new double[]{-0.3, 0.0, 0.3}) {
+                if (isSolid(bx + ox, by + 0.1, bz + oz)) return true;
+                if (isSolid(bx + ox, by + 1.6, bz + oz)) return true;
             }
         }
+        return false;
     }
 
     /** Cooldown is set one tick higher because {@link #tick()} decrements it before attacking. */
@@ -668,8 +723,9 @@ public class Mob extends Entity {
 
     private void explode() {
         double radius = 3.0;
-        // Players live in the world entity list, so explosions work from world state alone and
-        // do not depend on a global server instance being available.
+        // Damage is resolved before terrain is removed so a wall that protected a player stays
+        // meaningful for this blast. Players live in the world entity list, so this works without
+        // a global server instance.
         for (net.vibmc.entity.Entity entity : world.getEntities()) {
             if (!(entity instanceof ServerPlayer)) continue;
             ServerPlayer player = (ServerPlayer) entity;
@@ -678,11 +734,38 @@ public class Mob extends Entity {
             double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
             if (distance > radius) continue;
             float damage = (float) Math.max(1.0, 8.0 * (1.0 - distance / radius));
-            player.hurt(damage, net.vibmc.entity.DamageSource.EXPLOSION, type.displayName());
+            if (player.hurt(damage, net.vibmc.entity.DamageSource.EXPLOSION, type.displayName())) {
+                knockback(player, 0.6 + damage / 8.0 * 0.6, 0.5);
+            }
         }
+        breakBlocks(radius);
         Effects.sound(world, x, y, z,
                 com.github.retrooper.packetevents.protocol.sound.Sounds.ENTITY_GENERIC_EXPLODE,
                 SoundCategory.HOSTILE, 1.0f, 1.0f);
+    }
+
+    /** Clears a sphere of ordinary blocks; bedrock and portals survive the blast. */
+    private void breakBlocks(double radius) {
+        int minX = (int) Math.floor(x - radius), maxX = (int) Math.floor(x + radius);
+        int minY = Math.max(0, (int) Math.floor(y - radius));
+        int maxY = Math.min(255, (int) Math.floor(y + radius));
+        int minZ = (int) Math.floor(z - radius), maxZ = (int) Math.floor(z + radius);
+        double radiusSq = radius * radius;
+        for (int bx = minX; bx <= maxX; bx++) {
+            for (int by = minY; by <= maxY; by++) {
+                for (int bz = minZ; bz <= maxZ; bz++) {
+                    double dx = bx + 0.5 - x, dy = by + 0.5 - y, dz = bz + 0.5 - z;
+                    if (dx * dx + dy * dy + dz * dz > radiusSq) continue;
+                    WrappedBlockState state = world.getBlockAt(bx, by, bz);
+                    if (state == null || Blocks.same(state, Blocks.AIR) || Blocks.isFluid(state)
+                            || Blocks.same(state, Blocks.BEDROCK)
+                            || Blocks.same(state, Blocks.END_PORTAL)
+                            || Blocks.same(state, Blocks.NETHER_PORTAL)) continue;
+                    world.blockEntities().remove(bx, by, bz);
+                    world.setBlockAndUpdate(bx, by, bz, Blocks.AIR);
+                }
+            }
+        }
     }
 
     private void teleportAwayFrom(ServerPlayer attacker) {
@@ -955,19 +1038,22 @@ public class Mob extends Entity {
     }
 
     private void giveDrops() {
-        if (killer == null || !killer.isAlive() || !killer.isInWorld()) return;
+        // A creeper that explodes after being approached still owes loot even if its killer has
+        // left the world. A null owner simply means anybody can pick the drop up immediately.
+        UUID owner = killer != null && killer.isAlive() && killer.isInWorld()
+                ? killer.getUuid() : null;
         for (MobType.Drop drop : type.drops()) {
             if (drop.chance() < 1.0f && RANDOM.nextFloat() > drop.chance()) continue;
             int count = drop.min() + RANDOM.nextInt(Math.max(1, drop.max() - drop.min() + 1));
             if (count <= 0) continue;
             ItemEntity dropEntity = new ItemEntity(world,
                     ItemStack.builder().type(drop.item()).amount(count).build(),
-                    x, y + 0.2, z, killer.getUuid());
+                    x, y + 0.2, z, owner);
             world.addEntity(dropEntity);
             ItemEntity.spawnToViewers(dropEntity);
         }
         Logger logger = VibMC.getInstance() != null ? VibMC.getInstance().getLogger() : null;
-        if (logger != null) {
+        if (logger != null && owner != null && killer != null) {
             logger.debug("%s dropped loot for %s", type.displayName(), killer.getUsername());
         }
     }
