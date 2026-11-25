@@ -2,7 +2,11 @@ package net.vibmc.player;
 
 import net.vibmc.command.CommandSender;
 import net.vibmc.entity.ServerPlayer;
+import com.github.retrooper.packetevents.protocol.entity.type.EntityTypes;
+import com.github.retrooper.packetevents.protocol.player.ClientVersion;
 import com.github.retrooper.packetevents.protocol.player.User;
+import com.github.retrooper.packetevents.util.Vector3d;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSpawnEntity;
 import net.vibmc.network.JsonText;
 import net.vibmc.plugin.event.ChatEvent;
 import net.vibmc.plugin.event.PlayerJoinEvent;
@@ -189,8 +193,8 @@ public class PlayerManager {
             player.sendInventory();
             sendStartWaitingForChunks(player.getUser());
             sendOpLevel(player.getUser(), player);
-            synchronizePlayerVisibility(player);
             sendInitialChunks(player);
+            synchronizePlayerVisibility(player);
             sendWeather(player.getUser(),player.getWorld().weatherSystem().weather());
         }
     }
@@ -233,8 +237,8 @@ public class PlayerManager {
             player.sendInventory();
             sendStartWaitingForChunks(player.getUser());
             sendOpLevel(player.getUser(), player);
-            synchronizePlayerVisibility(player);
             sendInitialChunks(player);
+            synchronizePlayerVisibility(player);
             sendWeather(player.getUser(), destination.weatherSystem().weather());
         }
         }
@@ -278,8 +282,6 @@ public class PlayerManager {
                 sendDestroyEntity(viewer.getUser(), changed.getEntityId());
             } else {
                 sendSpawnPlayer(viewer.getUser(), changed);
-                sendInvisibleMetadata(viewer.getUser(), changed,
-                        changed.getGameModeEnum() == GameMode.SPECTATOR);
             }
         }
     }
@@ -321,17 +323,21 @@ public class PlayerManager {
 
     /** Held item and worn armour, so other players see equipment rather than a bare skin. */
     public void broadcastEquipment(ServerPlayer changed){
-        java.util.List<com.github.retrooper.packetevents.protocol.player.Equipment> equipment=new java.util.ArrayList<>();
-        equipment.add(new com.github.retrooper.packetevents.protocol.player.Equipment(com.github.retrooper.packetevents.protocol.player.EquipmentSlot.MAIN_HAND,changed.getInventory().getSlot(changed.getHeldItemSlot())));
-        equipment.add(new com.github.retrooper.packetevents.protocol.player.Equipment(com.github.retrooper.packetevents.protocol.player.EquipmentSlot.OFF_HAND,changed.getOffhandItem()));
-        equipment.add(new com.github.retrooper.packetevents.protocol.player.Equipment(com.github.retrooper.packetevents.protocol.player.EquipmentSlot.HELMET,changed.getArmorPiece(net.vibmc.inventory.Armor.HELMET)));
-        equipment.add(new com.github.retrooper.packetevents.protocol.player.Equipment(com.github.retrooper.packetevents.protocol.player.EquipmentSlot.CHEST_PLATE,changed.getArmorPiece(net.vibmc.inventory.Armor.CHESTPLATE)));
-        equipment.add(new com.github.retrooper.packetevents.protocol.player.Equipment(com.github.retrooper.packetevents.protocol.player.EquipmentSlot.LEGGINGS,changed.getArmorPiece(net.vibmc.inventory.Armor.LEGGINGS)));
-        equipment.add(new com.github.retrooper.packetevents.protocol.player.Equipment(com.github.retrooper.packetevents.protocol.player.EquipmentSlot.BOOTS,changed.getArmorPiece(net.vibmc.inventory.Armor.BOOTS)));
         for(ServerPlayer viewer:players.values()){
             if(viewer==changed||viewer.getWorld()!=changed.getWorld())continue;
-            send(viewer.getUser(),new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityEquipment(changed.getEntityId(),equipment));
+            sendEquipment(viewer.getUser(), changed);
         }
+    }
+
+    private void sendEquipment(User user, ServerPlayer player) {
+        java.util.List<com.github.retrooper.packetevents.protocol.player.Equipment> equipment=new java.util.ArrayList<>();
+        equipment.add(new com.github.retrooper.packetevents.protocol.player.Equipment(com.github.retrooper.packetevents.protocol.player.EquipmentSlot.MAIN_HAND,player.getInventory().getSlot(player.getHeldItemSlot())));
+        equipment.add(new com.github.retrooper.packetevents.protocol.player.Equipment(com.github.retrooper.packetevents.protocol.player.EquipmentSlot.OFF_HAND,player.getOffhandItem()));
+        equipment.add(new com.github.retrooper.packetevents.protocol.player.Equipment(com.github.retrooper.packetevents.protocol.player.EquipmentSlot.HELMET,player.getArmorPiece(net.vibmc.inventory.Armor.HELMET)));
+        equipment.add(new com.github.retrooper.packetevents.protocol.player.Equipment(com.github.retrooper.packetevents.protocol.player.EquipmentSlot.CHEST_PLATE,player.getArmorPiece(net.vibmc.inventory.Armor.CHESTPLATE)));
+        equipment.add(new com.github.retrooper.packetevents.protocol.player.Equipment(com.github.retrooper.packetevents.protocol.player.EquipmentSlot.LEGGINGS,player.getArmorPiece(net.vibmc.inventory.Armor.LEGGINGS)));
+        equipment.add(new com.github.retrooper.packetevents.protocol.player.Equipment(com.github.retrooper.packetevents.protocol.player.EquipmentSlot.BOOTS,player.getArmorPiece(net.vibmc.inventory.Armor.BOOTS)));
+        send(user,new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityEquipment(player.getEntityId(),equipment));
     }
 
     /**
@@ -352,13 +358,15 @@ public class PlayerManager {
     }
 
     /**
-     * Player-versus-player melee. vib-MC has no entity layer, so the only thing that can be
-     * attacked is another player; the attack is validated against the server's own positions
-     * rather than trusting the click.
+     * Melee attack resolution. Mobs are checked first, then players for PvP. Distances are
+     * validated against the server's own positions rather than trusting the click.
      */
     public void handleAttack(ServerPlayer attacker,int targetEntityId){
         if(attacker==null||!attacker.isInWorld()||!attacker.isAlive())return;
         if(attacker.getGameModeEnum()==GameMode.SPECTATOR)return;
+        net.vibmc.server.VibMC server=net.vibmc.server.VibMC.getInstance();
+        if(server!=null&&server.getMobManager().attack(attacker,targetEntityId))return;
+        if(server!=null&&!server.getConfig().pvp())return;
         ServerPlayer target=null;
         for(ServerPlayer online:players.values()){
             if(online.getEntityId()==targetEntityId&&online.getWorld()==attacker.getWorld()){target=online;break;}
@@ -368,7 +376,8 @@ public class PlayerManager {
         double dx=target.getX()-attacker.getX(),dy=target.getY()-attacker.getY(),dz=target.getZ()-attacker.getZ();
         double distance=dx*dx+dy*dy+dz*dz;
         if(distance>36.0)return;
-        net.vibmc.world.Effects.animation(attacker,com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityAnimation.EntityAnimationType.SWING_MAIN_ARM);
+        net.vibmc.world.Effects.swing(attacker,
+                com.github.retrooper.packetevents.protocol.player.InteractionHand.MAIN_HAND);
         float damage=net.vibmc.inventory.Weapons.attackDamage(attacker.getInventory().getSlot(attacker.getHeldItemSlot()));
         if(!target.hurt(damage,net.vibmc.entity.DamageSource.PLAYER,attacker.getUsername()))return;
         attacker.addExhaustion(0.1f);
@@ -426,7 +435,20 @@ public class PlayerManager {
     }
 
     private void sendSpawnPlayer(User user, ServerPlayer player) {
-        send(user,new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSpawnPlayer(player.getEntityId(),player.getUuid(),location(player)));
+        if (user.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_20_2)) {
+            // Spawn Player was removed in 1.20.2. Modern clients spawn every entity, including
+            // players, through Spawn Entity with the PLAYER entity type.
+            send(user, new WrapperPlayServerSpawnEntity(player.getEntityId(),
+                    Optional.of(player.getUuid()), EntityTypes.PLAYER,
+                    new Vector3d(player.getX(), player.getY(), player.getZ()),
+                    player.getPitch(), player.getYaw(), player.getYaw(), 0,
+                    Optional.of(new Vector3d(0, 0, 0))));
+        } else {
+            send(user, new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSpawnPlayer(
+                    player.getEntityId(), player.getUuid(), location(player)));
+        }
+        sendInvisibleMetadata(user, player, player.getGameModeEnum() == GameMode.SPECTATOR);
+        sendEquipment(user, player);
     }
 
     private void sendEntityTeleport(User user, ServerPlayer player) {
@@ -571,9 +593,10 @@ public class PlayerManager {
         sendPlayerPosition(user, player);
         sendStartWaitingForChunks(user);
         sendOpLevel(user, player);
-        synchronizePlayerVisibility(player);
 
+        // Chunks first: a spawn packet for a player standing in an unloaded chunk is ignored.
         sendInitialChunks(player);
+        synchronizePlayerVisibility(player);
         sendWeather(user, world.weatherSystem().weather());
     }
 

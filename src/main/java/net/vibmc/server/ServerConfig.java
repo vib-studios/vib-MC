@@ -186,6 +186,9 @@ public final class ServerConfig {
 
     public boolean allowNether() { return getBoolean("allow-nether"); }
     public boolean allowEnd() { return getBoolean("allow-end"); }
+    public boolean spawnAnimals() { return getBoolean("spawn-animals"); }
+    public boolean spawnMonsters() { return getBoolean("spawn-monsters"); }
+    public boolean pvp() { return getBoolean("pvp"); }
     public boolean generateStructures() { return getBoolean("generate-structures"); }
 
     public String difficulty() {

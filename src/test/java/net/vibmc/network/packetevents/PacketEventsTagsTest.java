@@ -88,6 +88,27 @@ class PacketEventsTagsTest {
         }
     }
 
+    @Test
+    void twentySixThreeBindsRequiredBlockTransformerTags(){
+        ClientVersion version=ClientVersion.V_26_3;
+        Map<ResourceLocation,List<WrapperPlayServerTags.Tag>> registries=PacketEventsTags.tagMap(
+                version,net.vibmc.registry.RegistryDataCodec.referencedTags(version),
+                net.vibmc.registry.RegistryDataCodec.referencedTagsByRegistry(version));
+        List<WrapperPlayServerTags.Tag> transformers=registries.get(
+                new ResourceLocation("minecraft:block_transformer"));
+        assertNotNull(transformers);
+        for(String name:new String[]{"axe","hoe","shovel"}){
+            WrapperPlayServerTags.Tag tag=find(transformers,"minecraft:"+name);
+            assertNotNull(tag,name);
+            assertEquals(1,tag.getValues().size(),name);
+        }
+        // 26.2 clients do not have this registry, so they must not receive its tags
+        ClientVersion previous=ClientVersion.V_26_2;
+        Map<ResourceLocation,List<WrapperPlayServerTags.Tag>> oldRegistries=PacketEventsTags.tagMap(
+                previous,java.util.Collections.emptySet());
+        assertNull(oldRegistries.get(new ResourceLocation("minecraft:block_transformer")));
+    }
+
     private static WrapperPlayServerTags.Tag find(List<WrapperPlayServerTags.Tag> tags,String name){
         if(tags!=null)for(WrapperPlayServerTags.Tag tag:tags)if(name.equals(tag.getName()))return tag;
         return null;

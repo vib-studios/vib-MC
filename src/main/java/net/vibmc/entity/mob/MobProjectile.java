@@ -1,0 +1,167 @@
+package net.vibmc.entity.mob;
+
+import com.github.retrooper.packetevents.protocol.entity.type.EntityType;
+import com.github.retrooper.packetevents.protocol.entity.type.EntityTypes;
+import com.github.retrooper.packetevents.protocol.player.User;
+import com.github.retrooper.packetevents.protocol.sound.SoundCategory;
+import com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState;
+import com.github.retrooper.packetevents.protocol.sound.Sounds;
+import com.github.retrooper.packetevents.util.Vector3d;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerDestroyEntities;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityRelativeMove;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSpawnEntity;
+import net.vibmc.entity.Entity;
+import net.vibmc.entity.ServerPlayer;
+import net.vibmc.server.VibMC;
+import net.vibmc.world.Blocks;
+import net.vibmc.world.Effects;
+import net.vibmc.world.World;
+
+import java.util.HashSet;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * A simple simulated projectile fired by ranged mobs. It is a real ticked entity so damage is
+ * authoritative: the client only sees the spawn and movement packets.
+ */
+public final class MobProjectile extends Entity {
+    private static final double VIEW_RADIUS = 48.0;
+    private static final int MAX_LIFETIME = 100;
+
+    private final EntityType projectileType;
+    private final Mob owner;
+    private final ServerPlayer target;
+    private final float damage;
+    private final Set<UUID> viewers = new HashSet<>();
+    private Vector3d velocity;
+
+    private int lifetime;
+    private double lastBroadcastX, lastBroadcastY, lastBroadcastZ;
+
+    public MobProjectile(World world, Mob owner, ServerPlayer target, EntityType type, float damage) {
+        super(world);
+        this.owner = owner;
+        this.target = target;
+        this.projectileType = type == null ? EntityTypes.SMALL_FIREBALL : type;
+        this.damage = damage;
+        setPosition(owner.getX(), owner.getY() + 1.2, owner.getZ());
+        this.lastBroadcastX = x;
+        this.lastBroadcastY = y;
+        this.lastBroadcastZ = z;
+
+        double dx = target.getX() - x;
+        double dy = target.getY() + 1.0 - y;
+        double dz = target.getZ() - z;
+        double length = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (length < 0.001) length = 1.0;
+        double speed = type == EntityTypes.ARROW ? 1.2 : 0.6;
+        this.velocity = new Vector3d(dx / length * speed, dy / length * speed, dz / length * speed);
+        setRotation((float) Math.toDegrees(Math.atan2(-dx, dz)),
+                (float) Math.toDegrees(Math.atan2(-dy, Math.sqrt(dx * dx + dz * dz))));
+    }
+
+    /** Called by the owning mob immediately after the projectile is added to the world. */
+    public static void spawnToViewers(MobProjectile projectile) {
+        VibMC server = VibMC.getInstance();
+        if (server == null) return;
+        for (ServerPlayer player : server.getPlayerManager().getOnlinePlayers()) {
+            if (!player.isInWorld() || player.getWorld() != projectile.getWorld()) continue;
+            double dx = player.getX() - projectile.getX();
+            double dy = player.getY() - projectile.getY();
+            double dz = player.getZ() - projectile.getZ();
+            if (dx * dx + dy * dy + dz * dz > VIEW_RADIUS * VIEW_RADIUS) continue;
+            User user = player.getUser();
+            Vector3d position = new Vector3d(projectile.getX(), projectile.getY(), projectile.getZ());
+            user.sendPacket(new WrapperPlayServerSpawnEntity(projectile.getEntityId(),
+                    Optional.of(projectile.getUuid()), projectile.projectileType, position,
+                    projectile.getPitch(), projectile.getYaw(), projectile.getYaw(), 0,
+                    Optional.of(projectile.velocity)));
+            projectile.viewers.add(player.getUuid());
+        }
+    }
+
+    @Override
+    public void tick() {
+        if (!alive || lifetime++ > MAX_LIFETIME) {
+            destroy();
+            return;
+        }
+
+        // Arrows arc like vanilla arrows; fireballs only drop slowly.
+        double gravity = projectileType == EntityTypes.ARROW ? 0.03 : 0.008;
+        velocity = new Vector3d(velocity.x, velocity.y - gravity, velocity.z);
+        double nx = x + velocity.x;
+        double ny = y + velocity.y;
+        double nz = z + velocity.z;
+        setPosition(nx, ny, nz);
+
+        if (hitsTerrain()) {
+            impact();
+            destroy();
+            return;
+        }
+
+        if (target != null && target.isAlive() && target.getWorld() == world) {
+            double dx = target.getX() - x;
+            double dy = target.getY() + 1.0 - y;
+            double dz = target.getZ() - z;
+            if (dx * dx + dy * dy + dz * dz < 1.44) {
+                net.vibmc.entity.DamageSource source = projectileType == EntityTypes.ARROW
+                        ? net.vibmc.entity.DamageSource.MOB
+                        : net.vibmc.entity.DamageSource.FIREBALL;
+                String attacker = owner != null ? owner.type().displayName() : "a mob";
+                target.hurt(damage, source, attacker);
+                impact();
+                destroy();
+                return;
+            }
+        }
+
+        VibMC server = VibMC.getInstance();
+        if (server != null) {
+            double fdx = x - lastBroadcastX, fdy = y - lastBroadcastY, fdz = z - lastBroadcastZ;
+            for (ServerPlayer player : server.getPlayerManager().getOnlinePlayers()) {
+                if (!viewers.contains(player.getUuid()) || player.getWorld() != world) continue;
+                player.getUser().sendPacket(new WrapperPlayServerEntityRelativeMove(entityId,
+                        fdx, fdy, fdz, false));
+            }
+        }
+        lastBroadcastX = x;
+        lastBroadcastY = y;
+        lastBroadcastZ = z;
+    }
+
+    private boolean hitsTerrain() {
+        WrappedBlockState state = world.getBlockAt((int) Math.floor(x), (int) Math.floor(y),
+                (int) Math.floor(z));
+        return Blocks.isSolid(state);
+    }
+
+    private void impact() {
+        if (projectileType == EntityTypes.ARROW) return;
+        Effects.sound(world, x, y, z, Sounds.ENTITY_GENERIC_EXPLODE, SoundCategory.HOSTILE,
+                0.35f, 1.2f);
+    }
+
+    private void destroy() {
+        if (!alive) return;
+        alive = false;
+        VibMC server = VibMC.getInstance();
+        if (server != null) {
+            for (ServerPlayer player : server.getPlayerManager().getOnlinePlayers()) {
+                if (viewers.contains(player.getUuid())) {
+                    player.getUser().sendPacket(new WrapperPlayServerDestroyEntities(entityId));
+                }
+            }
+        }
+        viewers.clear();
+        if (world != null) world.removeEntity(this);
+    }
+
+    @Override
+    protected void onDeath() {
+        destroy();
+    }
+}

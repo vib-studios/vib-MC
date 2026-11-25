@@ -1,5 +1,9 @@
 package net.vibmc.world;
 
+import com.github.retrooper.packetevents.protocol.component.builtin.item.ItemSwingAnimation;
+import com.github.retrooper.packetevents.protocol.packettype.PacketType;
+import com.github.retrooper.packetevents.protocol.player.ClientVersion;
+import com.github.retrooper.packetevents.protocol.player.InteractionHand;
 import com.github.retrooper.packetevents.protocol.sound.Sound;
 import com.github.retrooper.packetevents.protocol.sound.SoundCategory;
 import com.github.retrooper.packetevents.protocol.sound.Sounds;
@@ -11,7 +15,9 @@ import com.github.retrooper.packetevents.util.Vector3i;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEffect;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityAnimation;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityStatus;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerHurtAnimation;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSoundEffect;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSwingAnimation;
 import net.vibmc.entity.ServerPlayer;
 import net.vibmc.server.VibMC;
 
@@ -50,25 +56,110 @@ public final class Effects {
         if (server == null || sound == null) return;
         Vector3d position = new Vector3d(x, y, z);
         server.getPlayerManager().broadcastNear(world, x, y, z, 32.0, player ->
-                new WrapperPlayServerSoundEffect(sound, category, position, volume, pitch));
+                isSoundSupported(sound, player.getUser().getClientVersion())
+                        ? new WrapperPlayServerSoundEffect(sound, category, position, volume, pitch)
+                        : null);
     }
 
     /** A sound only the given player hears, positioned on them. */
     public static void soundTo(ServerPlayer player, Sound sound, SoundCategory category,
                                float volume, float pitch) {
         if (player == null || player.getUser() == null || sound == null) return;
+        if (!isSoundSupported(sound, player.getUser().getClientVersion())) return;
         player.getUser().sendPacket(new WrapperPlayServerSoundEffect(sound, category,
                 new Vector3d(player.getX(), player.getY(), player.getZ()), volume, pitch));
     }
 
-    /** Arm swing, hurt flash, and the rest of the entity animations, shown to other players. */
-    public static void animation(ServerPlayer subject,
-                                 WrapperPlayServerEntityAnimation.EntityAnimationType type) {
+    /**
+     * Some PacketEvents sound aliases are stale on modern versions and resolve to id {@code -1}.
+     * Sending those produces an undecodable sound packet on the client, so skip them per viewer.
+     */
+    private static boolean isSoundSupported(Sound sound, ClientVersion version) {
+        return sound != null && version != null && sound.getId(version) >= 0;
+    }
+
+    /** Arm swing for a player, who already animates their own click. */
+    public static void swing(ServerPlayer subject, InteractionHand hand) {
         VibMC server = VibMC.getInstance();
         if (server == null || subject == null) return;
-        server.getPlayerManager().broadcastNear(subject.getWorld(), subject.getX(), subject.getY(),
-                subject.getZ(), 48.0, viewer -> viewer == subject ? null
-                        : new WrapperPlayServerEntityAnimation(subject.getEntityId(), type));
+        swing(subject.getWorld(), subject.getX(), subject.getY(), subject.getZ(),
+                subject.getEntityId(), hand, viewer -> viewer == subject);
+    }
+
+    /** Arm swing for a mob or other non-player entity. */
+    public static void swing(World world, double x, double y, double z, int entityId,
+                             InteractionHand hand) {
+        swing(world, x, y, z, entityId, hand, viewer -> false);
+    }
+
+    private static void swing(World world, double x, double y, double z, int entityId,
+                              InteractionHand hand,
+                              java.util.function.Predicate<ServerPlayer> skip) {
+        VibMC server = VibMC.getInstance();
+        if (server == null) return;
+        server.getPlayerManager().broadcastNear(world, x, y, z, 48.0, viewer ->
+                skip.test(viewer) ? null : swingPacket(viewer.getUser().getClientVersion(), entityId, hand));
+    }
+
+    /** Selects the arm-swing packet supported by the recipient, or null if none exists. */
+    static com.github.retrooper.packetevents.wrapper.PacketWrapper<?> swingPacket(
+            ClientVersion version, int entityId, InteractionHand hand) {
+        if (usesSwingAnimation(version)) {
+            return new WrapperPlayServerSwingAnimation(entityId, hand,
+                    new ItemSwingAnimation(ItemSwingAnimation.Type.WHACK, 6));
+        }
+        WrapperPlayServerEntityAnimation.EntityAnimationType type = supportedAnimation(
+                WrapperPlayServerEntityAnimation.EntityAnimationType.SWING_MAIN_ARM, version);
+        return type == null ? null : new WrapperPlayServerEntityAnimation(entityId, type);
+    }
+
+    /** Whether the dedicated arm-swing packet exists for this client. */
+    public static boolean usesSwingAnimation(ClientVersion version) {
+        return version != null && PacketType.Play.Server.SWING_ANIMATION.getId(version) >= 0;
+    }
+
+    /**
+     * PacketEvents keeps legacy animation names whose ids changed (or were removed) in newer
+     * protocols. Map the ones we use to the id the recipient client actually understands.
+     */
+    public static WrapperPlayServerEntityAnimation.EntityAnimationType supportedAnimation(
+            WrapperPlayServerEntityAnimation.EntityAnimationType type, ClientVersion version) {
+        if (type == null || version == null) return null;
+        if (version.isNewerThanOrEquals(ClientVersion.V_26_3)) {
+            // 26.3 uses dedicated swing/hurt packets; the legacy animation ids mean different
+            // things, so sending them would make mobs perform the wrong motion.
+            return null;
+        }
+        // The hurt animation packet was replaced by the entity-status hurt effect.
+        if (version.isNewerThanOrEquals(ClientVersion.V_1_19_3)
+                && type == WrapperPlayServerEntityAnimation.EntityAnimationType.HURT) {
+            return null;
+        }
+        return type;
+    }
+
+    /**
+     * Red hurt flash. 1.19.4+ replaced status 2 with a dedicated hurt-animation packet, so
+     * modern clients need both branches handled per viewer instead of one shared status packet.
+     */
+    public static void hurtFlash(World world, double x, double y, double z, int entityId, float yaw) {
+        VibMC server = VibMC.getInstance();
+        if (server == null) return;
+        server.getPlayerManager().broadcastNear(world, x, y, z, 48.0, viewer ->
+                hurtPacket(viewer.getUser().getClientVersion(), entityId, yaw));
+    }
+
+    /** Selects the red hurt flash packet understood by the recipient. */
+    static com.github.retrooper.packetevents.wrapper.PacketWrapper<?> hurtPacket(
+            ClientVersion version, int entityId, float yaw) {
+        return usesHurtAnimation(version)
+                ? new WrapperPlayServerHurtAnimation(entityId, yaw)
+                : new WrapperPlayServerEntityStatus(entityId, STATUS_HURT);
+    }
+
+    /** Whether this client understands the dedicated hurt-animation packet. */
+    public static boolean usesHurtAnimation(ClientVersion version) {
+        return version != null && PacketType.Play.Server.HURT_ANIMATION.getId(version) >= 0;
     }
 
     /**

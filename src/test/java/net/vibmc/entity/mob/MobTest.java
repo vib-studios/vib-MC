@@ -1,0 +1,301 @@
+package net.vibmc.entity.mob;
+
+import com.github.retrooper.packetevents.protocol.entity.type.EntityTypes;
+import com.github.retrooper.packetevents.protocol.item.type.ItemTypes;
+import net.vibmc.entity.ServerPlayer;
+import net.vibmc.world.Blocks;
+import net.vibmc.world.World;
+import net.vibmc.world.WorldEnvironment;
+import org.junit.jupiter.api.Test;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class MobTest {
+    @Test
+    void requestedSurvivalMobsHaveVanillaShapedStatsAndDrops() {
+        assertEquals(EntityTypes.BLAZE, MobType.BLAZE.entityType());
+        assertEquals(20.0f, MobType.BLAZE.maxHealth());
+        assertEquals(WorldEnvironment.NETHER, MobType.BLAZE.habitat());
+        assertTrue(MobType.BLAZE.drops().stream().anyMatch(drop -> drop.item() == ItemTypes.BLAZE_ROD));
+
+        assertEquals(EntityTypes.ENDERMAN, MobType.ENDERMAN.entityType());
+        assertEquals(40.0f, MobType.ENDERMAN.maxHealth());
+        assertEquals(MobType.Behavior.TELEPORT, MobType.ENDERMAN.behavior());
+        assertTrue(MobType.ENDERMAN.drops().stream().anyMatch(drop -> drop.item() == ItemTypes.ENDER_PEARL));
+
+        assertEquals(EntityTypes.ENDER_DRAGON, MobType.ENDER_DRAGON.entityType());
+        assertEquals(200.0f, MobType.ENDER_DRAGON.maxHealth());
+        assertEquals(WorldEnvironment.END, MobType.ENDER_DRAGON.habitat());
+        assertEquals(MobType.Behavior.DRAGON, MobType.ENDER_DRAGON.behavior());
+        assertTrue(MobType.ENDER_DRAGON.drops().stream().anyMatch(drop -> drop.item() == ItemTypes.DRAGON_HEAD));
+    }
+
+    @Test
+    void mobNameLookupIsCaseAndSeparatorInsensitive() {
+        assertSame(MobType.ENDER_DRAGON, MobType.byName("ender_dragon"));
+        assertSame(MobType.ENDER_DRAGON, MobType.byName("Ender Dragon"));
+        assertSame(MobType.BLAZE, MobType.byName("blaze"));
+        assertSame(MobType.ENDERMAN, MobType.byName("enderman"));
+    }
+
+    @Test
+    void lethalDamageKillsMobAndRemovesItFromTheWorld() {
+        World world = new World(42L, "mob-death-test");
+        Mob mob = new Mob(world, MobType.BLAZE, 8.5, 70, 8.5);
+        world.addEntity(mob);
+
+        assertTrue(mob.hurt(999.0f, null));
+
+        assertFalse(mob.isAlive());
+        assertEquals(0.0f, mob.getHealth());
+        assertFalse(world.getEntities().contains(mob));
+    }
+
+    @Test
+    void mobsCanTickWithoutAServerInstance() {
+        World world = new World(42L, "mob-tick-test");
+        for (MobType type : new MobType[]{MobType.BLAZE, MobType.ENDERMAN, MobType.ENDER_DRAGON}) {
+            Mob mob = new Mob(world, type, 8.5, 70, 8.5);
+            for (int tick = 0; tick < 10; tick++) mob.tick();
+            assertTrue(mob.isAlive(), type.displayName() + " died while idling");
+        }
+    }
+
+    @Test
+    void naturalSpawningPlacesMobInAirAboveASolidFloor() {
+        World world = new World(42L, "mob-spawn-position-test");
+        MobManager manager = new MobManager();
+        int x = 40;
+        int z = 40;
+        int y = world.findSafeSpawnY(x, z);
+
+        Mob mob = manager.spawnAtSurface(world, MobType.ZOMBIE, x, z);
+
+        assertNotNull(mob);
+        assertEquals(x + 0.5, mob.getX());
+        assertEquals(y, mob.getY());
+        assertEquals(z + 0.5, mob.getZ());
+        assertSame(mob, manager.getByEntityId(mob.getEntityId()));
+        assertTrue(world.getEntities().contains(mob));
+    }
+
+    @Test
+    void enderDragonSpawnsOnlyInTheEnd() {
+        World overworld = new World(42L, "dragon-overworld-test");
+        World end = new World(42L, "dragon-end-test", overworld.storage(), WorldEnvironment.END);
+        MobManager manager = new MobManager();
+
+        assertEquals(null, manager.spawnEnderDragon(overworld));
+        Mob dragon = manager.spawnEnderDragon(end);
+        assertNotNull(dragon);
+        assertSame(MobType.ENDER_DRAGON, dragon.type());
+        assertSame(dragon, manager.spawnEnderDragon(end));
+    }
+
+    @Test
+    void skeletonsCarryABow() {
+        assertSame(ItemTypes.BOW, MobType.SKELETON.mainHandItem());
+        assertEquals(null, MobType.BLAZE.mainHandItem());
+    }
+
+    @Test
+    void creeperPrimesItsFuseAtMeleeRange() throws Exception {
+        World world = new World(42L, "creeper-fuse-test");
+        Mob creeper = new Mob(world, MobType.CREEPER, 8.5, 70, 8.5);
+        ServerPlayer player = new ServerPlayer(world, null, "Tester", UUID.randomUUID());
+        player.setPosition(8.5, 70, 10.0);
+
+        Field target = Mob.class.getDeclaredField("target");
+        target.setAccessible(true);
+        target.set(creeper, player);
+        Method attack = Mob.class.getDeclaredMethod("attack");
+        attack.setAccessible(true);
+        attack.invoke(creeper);
+
+        Field fuse = Mob.class.getDeclaredField("explodeFuse");
+        fuse.setAccessible(true);
+        assertEquals(30, fuse.getInt(creeper));
+    }
+
+    @Test
+    void mobsFallWhenTheFloorDisappears() {
+        World world = new World(42L, "mob-gravity-test");
+        world.setBlockAt(8, 69, 8, Blocks.STONE);
+        Mob mob = new Mob(world, MobType.ZOMBIE, 8.5, 70, 8.5);
+
+        for (int tick = 0; tick < 5; tick++) mob.tick();
+        assertEquals(70.0, mob.getY());
+
+        world.setBlockAt(8, 69, 8, Blocks.AIR);
+        for (int tick = 0; tick < 10; tick++) mob.tick();
+        assertTrue(mob.getY() < 69.0, "mob did not fall after its floor was removed");
+    }
+
+    @Test
+    void mobsStepUpOneBlockObstacles() throws Exception {
+        World world = new World(42L, "mob-step-test");
+        world.setBlockAt(8, 69, 8, Blocks.STONE);
+        world.setBlockAt(9, 69, 8, Blocks.STONE);
+        world.setBlockAt(9, 70, 8, Blocks.STONE);
+        Mob mob = new Mob(world, MobType.ZOMBIE, 8.5, 70, 8.5);
+
+        Method moveHorizontal = Mob.class.getDeclaredMethod("moveHorizontal", double.class, double.class);
+        moveHorizontal.setAccessible(true);
+        moveHorizontal.invoke(mob, 0.8, 0.0);
+
+        assertEquals(71.0, mob.getY());
+        assertTrue(mob.getX() > 8.5, "mob did not move onto the step");
+    }
+
+    @Test
+    void playerAttacksDamageMobsFromAuthoritativePositions() {
+        World world = new World(42L, "mob-attack-test");
+        MobManager manager = new MobManager();
+        Mob zombie = manager.spawn(world, MobType.ZOMBIE, 8.5, 70, 10.0);
+        ServerPlayer attacker = new ServerPlayer(world, null, "Tester", UUID.randomUUID());
+        attacker.setPosition(8.5, 70, 8.5);
+
+        float before = zombie.getHealth();
+        assertTrue(manager.attack(attacker, zombie.getEntityId()));
+        assertTrue(zombie.getHealth() < before, "attack did not damage the mob");
+        assertFalse(manager.attack(attacker, Integer.MAX_VALUE), "missing entity id counted as a hit");
+    }
+
+    @Test
+    void creeperFuseExplodesAndDamagesNearbyPlayer() throws Exception {
+        World world = new World(42L, "creeper-explode-test");
+        world.setBlockAt(8, 69, 8, Blocks.STONE);
+        Mob creeper = new Mob(world, MobType.CREEPER, 8.5, 70, 8.5);
+        world.addEntity(creeper);
+        ServerPlayer player = new ServerPlayer(world, null, "Tester", UUID.randomUUID());
+        player.setPosition(8.5, 70, 9.5);
+        world.addEntity(player);
+
+        Field target = Mob.class.getDeclaredField("target");
+        target.setAccessible(true);
+        target.set(creeper, player);
+        Method attack = Mob.class.getDeclaredMethod("attack");
+        attack.setAccessible(true);
+        attack.invoke(creeper);
+
+        float before = player.getHealth();
+        for (int tick = 0; tick < 31; tick++) creeper.tick();
+
+        assertFalse(creeper.isAlive(), "creeper did not detonate when its fuse expired");
+        assertTrue(player.getHealth() < before, "explosion did not hurt the nearby player");
+    }
+
+    @Test
+    void skeletonsKeepFiringArrowsAtTheSameTarget() throws Exception {
+        World world = new World(42L, "skeleton-repeat-fire-test");
+        world.setBlockAt(8, 69, 8, Blocks.STONE);
+        Mob skeleton = new Mob(world, MobType.SKELETON, 8.5, 70, 8.5);
+        world.addEntity(skeleton);
+        ServerPlayer player = new ServerPlayer(world, null, "Tester", UUID.randomUUID());
+        player.setPosition(8.5, 70, 18.5);
+
+        Field target = Mob.class.getDeclaredField("target");
+        target.setAccessible(true);
+        target.set(skeleton, player);
+        Field thinkTimer = Mob.class.getDeclaredField("thinkTimer");
+        thinkTimer.setAccessible(true);
+        thinkTimer.setInt(skeleton, 1000);
+
+        for (int tick = 0; tick < 45; tick++) skeleton.tick();
+
+        long arrows = world.getEntities().stream()
+                .filter(entity -> entity instanceof MobProjectile).count();
+        assertTrue(arrows >= 3, "skeleton fired only " + arrows + " arrows in 45 ticks");
+    }
+
+    @Test
+    void undeadMobsBurnAndTakeDamageInDaylight() throws Exception {
+        World world = new World(42L, "undead-daylight-test");
+        world.setBlockAt(8, 69, 8, Blocks.STONE);
+        Mob zombie = new Mob(world, MobType.ZOMBIE, 8.5, 70, 8.5);
+
+        for (int tick = 0; tick < 25; tick++) zombie.tick();
+
+        Field onFire = Mob.class.getDeclaredField("onFire");
+        onFire.setAccessible(true);
+        assertTrue(onFire.getBoolean(zombie), "zombie did not catch fire in daylight");
+        assertTrue(zombie.getHealth() < zombie.getMaxHealth(), "daylight fire dealt no damage");
+    }
+
+    @Test
+    void hurtPassiveAnimalsKeepFleeingFromThePlayer() throws Exception {
+        World world = new World(42L, "passive-flee-test");
+        world.setBlockAt(8, 69, 8, Blocks.STONE);
+        Mob sheep = new Mob(world, MobType.SHEEP, 8.5, 70, 8.5);
+        ServerPlayer player = new ServerPlayer(world, null, "Tester", UUID.randomUUID());
+        player.setPosition(38.5, 70, 8.5);
+
+        sheep.hurt(1.0f, player);
+        double before = sheep.getX();
+        Method move = Mob.class.getDeclaredMethod("move");
+        move.setAccessible(true);
+        move.invoke(sheep);
+
+        assertTrue(sheep.getX() < before, "sheep stopped fleeing once the player was far away");
+    }
+
+    @Test
+    void endermenAreNeutralUntilHitOrStaredAt() throws Exception {
+        World world = new World(42L, "enderman-neutral-test");
+        Mob enderman = new Mob(world, MobType.ENDERMAN, 8.5, 70, 8.5);
+        ServerPlayer player = new ServerPlayer(world, null, "Tester", UUID.randomUUID());
+        player.setPosition(8.5, 70, 18.5);
+        player.setRotation(180.0f, 0.0f);
+
+        Method looking = Mob.class.getDeclaredMethod("isLookingAtMe", ServerPlayer.class);
+        looking.setAccessible(true);
+        assertTrue((Boolean) looking.invoke(enderman, player), "eye contact was not detected");
+        player.setRotation(0.0f, 0.0f);
+        assertFalse((Boolean) looking.invoke(enderman, player), "looking away counted as eye contact");
+
+        assertNull(enderman.target());
+        enderman.hurt(1.0f, player);
+        assertSame(player, enderman.target(), "hitting an enderman did not provoke it");
+    }
+
+    @Test
+    void killedMobsDropVisibleItemEntities() {
+        World world = new World(42L, "mob-item-drop-test");
+        Mob cow = new Mob(world, MobType.COW, 8.5, 70, 8.5);
+        world.addEntity(cow);
+        ServerPlayer killer = new ServerPlayer(world, null, "Killer", UUID.randomUUID());
+        killer.setPosition(8.5, 70, 9.5);
+
+        assertTrue(cow.hurt(999.0f, killer));
+
+        assertTrue(world.getEntities().stream().anyMatch(entity -> entity instanceof ItemEntity),
+                "mob death did not create a dropped item");
+    }
+
+    @Test
+    void sheepGrazeGrassDownToDirt() throws Exception {
+        World world = new World(42L, "sheep-graze-test");
+        world.setBlockAt(8, 69, 8, Blocks.GRASS);
+        Mob sheep = new Mob(world, MobType.SHEEP, 8.5, 70, 8.5);
+
+        Field grazeTimer = Mob.class.getDeclaredField("grazeTimer");
+        grazeTimer.setAccessible(true);
+        grazeTimer.setInt(sheep, 0);
+        sheep.setOnGround(true);
+        Method graze = Mob.class.getDeclaredMethod("tickGraze");
+        graze.setAccessible(true);
+        graze.invoke(sheep);
+
+        assertTrue(Blocks.same(world.getBlockAt(8, 69, 8), Blocks.DIRT),
+                "grazing sheep did not turn grass into dirt");
+    }
+}

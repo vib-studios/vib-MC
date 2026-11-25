@@ -5,19 +5,19 @@
 [![Work in Progress](https://img.shields.io/badge/status-WIP-red?style=for-the-badge)]()
 [![AI Generated](https://img.shields.io/badge/AI-Generated-9cf?style=for-the-badge)]()
 [![Vibecoded](https://img.shields.io/badge/Vibecoded-ff69b4?style=for-the-badge)]()
-[![Minecraft](https://img.shields.io/badge/Minecraft-1.8--26.1.2-blue?style=for-the-badge&logo=minecraft)]()
+[![Minecraft](https://img.shields.io/badge/Minecraft-1.8--26.3-blue?style=for-the-badge&logo=minecraft)]()
 [![License: GPL--3.0](https://img.shields.io/badge/License-GPL--3.0-yellow?style=for-the-badge)](LICENSE)
 [![Rolling Release](https://img.shields.io/badge/release-rolling%20latest-blue?style=for-the-badge)](https://github.com/vib-studios/vib-MC/releases/latest)
 
 **vibed into existence** — a Minecraft server made entirely by AI, one prompt at a time.
 
-**Minecraft 1.8 → 26.1.2** — excluding 1.16, 1.16.1 and 1.19.3
+**Minecraft 1.8 → 26.3** — excluding 1.16, 1.16.1 and 1.19.3
 
 </div>
 
 ---
 
-`vib-MC` is a Minecraft Java Edition server implementation built from scratch through AI-assisted/vibecoded development — no vanilla code, no Bukkit fork, just prompts, one at a time. It started as an experiment in "can this even connect", and it is now a real, playable server: clients from **Minecraft 1.8 through 26.1.2** (excluding 1.16, 1.16.1 and 1.19.3) can join the same server, walk around persistent procedurally generated worlds, and — as of v0.0.7 — actually play survival.
+`vib-MC` is a Minecraft Java Edition server implementation built from scratch through AI-assisted/vibecoded development — no vanilla code, no Bukkit fork, just prompts, one at a time. It started as an experiment in "can this even connect", and it is now a real, playable server: clients from **Minecraft 1.8 through 26.3** (excluding 1.16, 1.16.1 and 1.19.3) can join the same server, walk around persistent procedurally generated worlds, and — as of v0.0.7 — actually play survival.
 
 The project focuses on experimenting with Minecraft server internals, custom world generation, persistence, multiplayer, plugins, and making the server easy to extend.
 
@@ -35,13 +35,13 @@ Grab `vib-mc.jar` from the [latest release](https://github.com/vib-studios/vib-M
 
 ## Current build — the survival release
 
-**v0.0.7 is where vib-MC stops being a world you look at and becomes one you can play.** Blocks drop what you break, tools wear out, sand and gravel fall, water and lava flow, leaves decay, and ore generates in veins. You can starve, drown, suffocate, burn and fall — and heal again when you are fed. Crafting works in your inventory and at a crafting table, furnaces smelt, chests keep 27 slots across restarts, armour reduces damage, and PvP hits back with knockback. Blocks, damage and deaths finally make sounds.
+**v0.0.7 is where vib-MC stops being a world you look at and becomes one you can play.** Blocks drop what you break, tools wear out, sand and gravel fall, water and lava flow, leaves decay, and ore generates in veins. You can starve, drown, suffocate, burn and fall — and heal again when you are fed. Crafting works in your inventory and at a crafting table, furnaces smelt, chests keep 27 slots across restarts, armour reduces damage, and PvP hits back with knockback. Players see each other on modern clients, and the death screen names the actual cause. Blocks, damage and deaths finally make sounds.
 
-No mobs yet, and no item entities — drops go straight into your inventory. vib-MC is not a Vanilla or Paper replacement, and not every Minecraft mechanic is implemented, but the survival loop is real.
+Mobs now share the world with you: zombies, skeletons, creepers, spiders, Endermen, blazes, ghasts, magma cubes, passive animals, and the Ender Dragon in the End. They chase, attack, take damage, drop visible items you can pick up, and are simulated server-side. vib-MC is not a Vanilla or Paper replacement, and not every Minecraft mechanic is implemented, but the survival loop is real.
 
 ### Multi-version support
 
-vib-MC accepts Minecraft Java Edition clients from **1.8 through 26.1.2**, over PacketEvents-based multi-version networking on top of Netty.
+vib-MC accepts Minecraft Java Edition clients from **1.8 through 26.3**, over PacketEvents-based multi-version networking on top of Netty. Configuration registries for 26.2 and 26.3 (including `sulfur_cube_archetype`, `block_transformer` and `decorated_pot_pattern`) are supplied by vendored ViaVersion NBT assets read through PacketEvents, so newer clients receive the registries they expect.
 
 Explicitly **not** supported: **1.16**, **1.16.1** and **1.19.3** — those three are rejected at handshake (see [Protocol version model](#protocol-version-model) for why).
 
@@ -110,7 +110,7 @@ For an existing world, the seed stored in `level.dat` takes priority over the co
 | Status | Feature |
 |:------:|---------|
 | ✅ | Server startup |
-| ✅ | Minecraft 1.8 – 26.1.2 client connections (except 1.16, 1.16.1, 1.19.3) |
+| ✅ | Minecraft 1.8 – 26.3 client connections (except 1.16, 1.16.1, 1.19.3) |
 | ✅ | Custom world generation |
 | ✅ | Chunk generation and streaming |
 | ✅ | Players appear in each other's tab list and world |
@@ -135,7 +135,7 @@ For an existing world, the seed stored in `level.dat` takes priority over the co
 | ✅ | Hunger, food and damage (fall, void, drowning, suffocation, fire, lava, cactus, starvation) |
 | ✅ | Crafting, smelting and chest storage |
 | ✅ | Armour and PvP combat |
-| ❌ | Mobs |
+| ✅ | Mobs — hostile, passive, ranged, explosive, and the Ender Dragon |
 
 ## World Generation
 
@@ -175,6 +175,10 @@ block=1,0,0,0
 
 Player digging and placement now update authoritative chunks, broadcast block-change packets, invalidate the network cache, and persist through autosave or `/save-all`. Creative hotbar updates and basic survival stack consumption are supported. Nether portals are no longer generated: build a standard 4x5 obsidian frame and use flint and steel on it; the server detects the completed frame and fills its interior. End Portal Frames can be placed, filled one-by-one with Eyes of Ender, and activate a completed 12-frame ring.
 
+## Mobs
+
+Hostile and passive mobs are authoritative server-side entities, spawned naturally around players when `spawn-monsters` and `spawn-animals` are enabled in `server.properties`. They pursue targets, wander, melee or repeatedly fire projectiles, creepers prime a fuse and detonate, Endermen only attack after eye contact or damage, undead burn in daylight, sheep and cows graze grass down to dirt, and the Ender Dragon appears in the End. Mobs step up single-block obstacles, fall under gravity, swing when attacking, flash red when hurt, and glance around while idle; ranged mobs kite rather than hugging the player, and skeletons are rendered holding a bow. Kill them for visible item drops that can be picked up by walking over them. `/spawnmob <type> [player]` spawns a specific mob for testing or boss fights (for example `/spawnmob blaze` or `/spawnmob ender_dragon`). Their movement is deliberately simple — there is no full vanilla-style pathfinding yet.
+
 ## Operators
 
 `/op <online-player>` and `/deop <online-player>` write UUID-based, vanilla-shaped `ops.json` entries. Operators bypass command permission checks. The server console can bootstrap the first operator.
@@ -185,7 +189,7 @@ Protocol 340 packet IDs, version metadata, brand channel, and wire constants are
 
 ## Protocol version model
 
-vib-MC uses Minecraft 1.12.2 semantics and registries while PacketEvents owns handshake version detection and connection-state transitions. Because this custom endpoint accepts multiple wire versions directly, PacketEvents prepares each wrapper against the target `User#getClientVersion()` so packet IDs and version-dependent wrapper layouts match that connection. PacketEvents currently exposes this behavior behind its `ChannelInjector#isProxy()` capability even though vib-MC is not a forwarding proxy; no ViaVersion translation layer is installed. This does not invent semantic translations for concepts vib-MC has not implemented, but supported wrappers are encoded with the target protocol's IDs and layouts. Minecraft 1.16 and 1.16.1 are explicitly rejected because PacketEvents 2.13 reports incorrect clientbound packet IDs for those two releases. Minecraft 1.19.3 is also rejected because PE reads a profile-key field that the release no longer sends. Verified compatibility currently stops at exactly Minecraft 26.1.2.
+vib-MC uses Minecraft 1.12.2 semantics and registries while PacketEvents owns handshake version detection and connection-state transitions. Because this custom endpoint accepts multiple wire versions directly, PacketEvents prepares each wrapper against the target `User#getClientVersion()` so packet IDs and version-dependent wrapper layouts match that connection. PacketEvents currently exposes this behavior behind its `ChannelInjector#isProxy()` capability even though vib-MC is not a forwarding proxy; no ViaVersion translation layer is installed. This does not invent semantic translations for concepts vib-MC has not implemented, but supported wrappers are encoded with the target protocol's IDs and layouts. Minecraft 1.16 and 1.16.1 are explicitly rejected because PacketEvents 2.13 reports incorrect clientbound packet IDs for those two releases. Minecraft 1.19.3 is also rejected because PE reads a profile-key field that the release no longer sends. Configuration and registry compatibility currently targets Minecraft 26.3 with PacketEvents 2.14.0; the required registry data is vendored from ViaVersion Mappings rather than requiring a ViaVersion runtime.
 
 ## PacketEvents-backed world data
 
@@ -197,7 +201,8 @@ Generator biomes use stable Minecraft resource keys. PacketEvents remains respon
 Registry and configuration payloads are built from PacketEvents versioned registries, with ViaVersion mapping NBT assets
 read via PacketEvents' NBT reader (`DefaultNBTSerializer`). The vendored ViaVersion data lives under
 `src/main/resources/vendored/viaversion-mappings/` (binary NBT such as `dimension-registry-1.16.2.nbt`,
-`timeline-registry-1.21.11.nbt`, `sound-variant-registries-26.1.nbt`, `mappings-1.13to1.13.2.nbt`, etc.).
+`timeline-registry-1.21.11.nbt`, `sound-variant-registries-26.1.nbt`, `block-transformer-registry-26.3.nbt`,
+`decorated-pot-pattern-registry-26.3.nbt`, `mappings-26.2to26.3.nbt`, `mappings-1.13to1.13.2.nbt`, etc.).
 `tools/update-via-mappings.sh` sparse-clones ViaVersion to refresh those assets, and Gradle verifies that only
 `.nbt`/`.json` files are bundled. Block-state translation for 1.13/1.13.1 uses the ViaVersion blockstate mapping
 (`mappings-1.13to1.13.2.nbt`) data-driven via `ViaMappings`, replacing the previous magic -1 shift. Tags use

@@ -18,6 +18,9 @@ public enum DamageSource {
     CACTUS("%s was pricked to death", Sounds.ENTITY_PLAYER_HURT, true, true),
     STARVATION("%s starved to death", Sounds.ENTITY_PLAYER_HURT, false, false),
     PLAYER("%s was slain by %s", Sounds.ENTITY_PLAYER_HURT, true, true),
+    MOB("%s was slain by %s", Sounds.ENTITY_PLAYER_HURT, true, true),
+    EXPLOSION("%s was blown up by %s", Sounds.ENTITY_GENERIC_EXPLODE, true, true),
+    FIREBALL("%s was fireballed by %s", Sounds.ENTITY_PLAYER_HURT_ON_FIRE, true, true),
     GENERIC("%s died", Sounds.ENTITY_PLAYER_HURT, true, true);
 
     private final String deathMessage;
@@ -38,8 +41,8 @@ public enum DamageSource {
     public boolean usesInvulnerabilityFrames() { return usesInvulnerabilityFrames; }
 
     public String deathMessage(String victim, String attacker) {
-        return this == PLAYER
-                ? String.format(deathMessage, victim, attacker == null ? "a player" : attacker)
+        return this == PLAYER || this == MOB || this == EXPLOSION || this == FIREBALL
+                ? String.format(deathMessage, victim, attacker == null ? "a mob" : attacker)
                 : String.format(deathMessage, victim);
     }
 }

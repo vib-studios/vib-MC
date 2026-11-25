@@ -22,6 +22,7 @@ public final class VibMC {
     private final WorldManager worldManager;
     private final PluginManager pluginManager;
     private final PlayerManager playerManager;
+    private final net.vibmc.entity.mob.MobManager mobManager;
     private final NetworkServer networkServer;
     private final CommandManager commandManager;
     private final OperatorManager operatorManager;
@@ -59,6 +60,7 @@ public final class VibMC {
         this.worldManager = new WorldManager(config);
         this.pluginManager = new PluginManager();
         this.playerManager = new PlayerManager();
+        this.mobManager = new net.vibmc.entity.mob.MobManager();
         this.networkServer = new NetworkServer();
         this.operatorManager = new OperatorManager(java.nio.file.Paths.get("ops.json"));
         this.commandManager = new CommandManager();
@@ -157,6 +159,7 @@ public final class VibMC {
                     world.tick(tickCounter);
                 }
                 playerManager.tickAll();
+                mobManager.tick();
                 networkServer.tick();
                 pluginManager.fireTickEnd();
 
@@ -271,6 +274,7 @@ public final class VibMC {
     public WorldManager getWorldManager() { return worldManager; }
     public PluginManager getPluginManager() { return pluginManager; }
     public PlayerManager getPlayerManager() { return playerManager; }
+    public net.vibmc.entity.mob.MobManager getMobManager() { return mobManager; }
     public NetworkServer getNetworkServer() { return networkServer; }
     public CommandManager getCommandManager() { return commandManager; }
     public OperatorManager getOperatorManager() { return operatorManager; }

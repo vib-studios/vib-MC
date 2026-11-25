@@ -37,14 +37,17 @@ public final class VibGameplayPacketListener implements PacketListener {
                 VibMC.getInstance().getPlayerManager().broadcastPlayerPosition(player);
             });
             event.setCancelled(true);
-        } else if (event.getPacketType() == PacketType.Play.Client.INTERACT_ENTITY) {
-            WrapperPlayClientInteractEntity wrapper=new WrapperPlayClientInteractEntity(event);
-            int entityId=wrapper.getEntityId();String action=wrapper.getAction().name();
-            if("ATTACK".equals(action))submit(player,()->{
-                if(player.getGameModeEnum()==GameMode.SPECTATOR)
-                    VibMC.getInstance().getPlayerManager().handleSpectatorInteraction(player,entityId);
-                else VibMC.getInstance().getPlayerManager().handleAttack(player,entityId);
-            });
+        } else if (event.getPacketType() == PacketType.Play.Client.INTERACT_ENTITY
+                || event.getPacketType() == PacketType.Play.Client.ATTACK) {
+            // Since 26.1 attacking is its own packet; older clients still use Interact Entity.
+            int entityId = attackEntityId(event);
+            if (entityId >= 0) {
+                submit(player, () -> {
+                    if (player.getGameModeEnum() == GameMode.SPECTATOR)
+                        VibMC.getInstance().getPlayerManager().handleSpectatorInteraction(player, entityId);
+                    else VibMC.getInstance().getPlayerManager().handleAttack(player, entityId);
+                });
+            }
             event.setCancelled(true);
         } else if (event.getPacketType() == PacketType.Play.Client.SPECTATE) {
             java.util.UUID target=new WrapperPlayClientSpectate(event).getTargetUUID();
@@ -162,10 +165,28 @@ public final class VibGameplayPacketListener implements PacketListener {
     }
 
     /**
+    /**
      * The main-thread queue is shared by every connection, so without a per-player cap one
      * client flooding packets fills it and every other player gets disconnected as well.
      */
     private static final int MAX_PENDING_PER_PLAYER = 1024;
+
+    /**
+     * Extracts the attacked entity id from either packet layout. Returns a negative id for
+     * right-click interactions that are not attacks. Kept separate from {@link #onPacketReceive}
+     * so both wire formats can be regression tested without starting a server.
+     */
+    static int attackEntityId(PacketReceiveEvent event) {
+        if (event.getPacketType() == PacketType.Play.Client.ATTACK) {
+            return new WrapperPlayClientAttack(event).getEntityId();
+        }
+        if (event.getPacketType() == PacketType.Play.Client.INTERACT_ENTITY) {
+            WrapperPlayClientInteractEntity wrapper = new WrapperPlayClientInteractEntity(event);
+            return wrapper.getAction() == WrapperPlayClientInteractEntity.InteractAction.ATTACK
+                    ? wrapper.getEntityId() : -1;
+        }
+        return -1;
+    }
 
     private static void submit(ServerPlayer player, Runnable action) {
         VibMC server = VibMC.getInstance();

@@ -1,6 +1,7 @@
 package net.vibmc.registry;
 
 import com.github.retrooper.packetevents.protocol.nbt.NBTCompound;
+import com.github.retrooper.packetevents.protocol.player.ClientVersion;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -56,6 +57,16 @@ class ViaMappingsTest {
         // Known timelines from 1.21.11
         assertTrue(timeline.containsKey("minecraft:day") || timeline.containsKey("minecraft:moon") ||
                 timeline.keySet().stream().anyMatch(k -> k.contains("day")));
+    }
+
+    @Test
+    void hasTwentySixThreeMappingAssetsAndToken() throws Exception {
+        assertEquals("26.3", MappingVersions.token(ClientVersion.V_26_3));
+        assertTrue(MappingVersions.hasIdentifiers("26.3"));
+        assertNotNull(ViaMappings.get().loadNbt("identifiers-26.3.nbt"));
+        assertNotNull(ViaMappings.get().loadNbt("mappings-26.2to26.3.nbt"));
+        assertNotNull(ViaMappings.get().loadNbt("block-transformer-registry-26.3.nbt"));
+        assertNotNull(ViaMappings.get().loadNbt("decorated-pot-pattern-registry-26.3.nbt"));
     }
 
     @Test

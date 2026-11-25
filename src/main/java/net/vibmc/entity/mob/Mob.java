@@ -1,0 +1,766 @@
+package net.vibmc.entity.mob;
+
+import com.github.retrooper.packetevents.protocol.attribute.Attribute;
+import com.github.retrooper.packetevents.protocol.attribute.Attributes;
+import com.github.retrooper.packetevents.protocol.entity.data.EntityData;
+import com.github.retrooper.packetevents.protocol.entity.data.EntityDataTypes;
+import com.github.retrooper.packetevents.protocol.entity.pose.EntityPose;
+import com.github.retrooper.packetevents.protocol.item.ItemStack;
+import com.github.retrooper.packetevents.protocol.player.ClientVersion;
+import com.github.retrooper.packetevents.protocol.player.Equipment;
+import com.github.retrooper.packetevents.protocol.player.EquipmentSlot;
+import com.github.retrooper.packetevents.protocol.player.InteractionHand;
+import com.github.retrooper.packetevents.protocol.player.User;
+import com.github.retrooper.packetevents.protocol.sound.SoundCategory;
+import com.github.retrooper.packetevents.protocol.sound.Sounds;
+import com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState;
+import com.github.retrooper.packetevents.util.Vector3d;
+import com.github.retrooper.packetevents.wrapper.PacketWrapper;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerDestroyEntities;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityAnimation;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityEquipment;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityMetadata;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityRelativeMove;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityStatus;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityTeleport;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityVelocity;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSpawnEntity;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSpawnLivingEntity;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUpdateAttributes;
+import net.vibmc.entity.Entity;
+import net.vibmc.entity.ServerPlayer;
+import net.vibmc.server.VibMC;
+import net.vibmc.server.util.Logger;
+import net.vibmc.world.Blocks;
+import net.vibmc.world.Effects;
+import net.vibmc.world.World;
+import net.vibmc.world.WorldEnvironment;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Random;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * A living, ticked mob. Mobs are authoritative server-side entities that are made visible to
+ * nearby players through PacketEvents spawn/move/metadata packets. They have simple but real
+ * survival behaviour: target selection, chasing, wandering, melee/ranged attacks, special
+ * abilities, and loot drops handed to the killer (the server has no item entities yet).
+ */
+public class Mob extends Entity {
+    private static final Random RANDOM = new Random();
+    private static final double VIEW_RADIUS = 48.0;
+    private static final double VIEW_RADIUS_SQ = VIEW_RADIUS * VIEW_RADIUS;
+    private static final int DESPAWN_DISTANCE_SQ = 96 * 96;
+
+    private final MobType type;
+    private final Set<UUID> viewers = new HashSet<>();
+    private final double homeX, homeY, homeZ;
+
+    private ServerPlayer target;
+    private ServerPlayer killer;
+    private int thinkTimer;
+    private int attackCooldown;
+    private int ambientTimer;
+    private int explodeFuse = -1;
+    private int teleportCooldown;
+    private int despawnTicks;
+    private int fireTicks;
+    private int grazeTimer = 100 + RANDOM.nextInt(200);
+    private int idleLookTimer = 40 + RANDOM.nextInt(80);
+    private float headYaw;
+    private double verticalVelocity;
+    private int strafeDirection = RANDOM.nextBoolean() ? 1 : -1;
+    private boolean provoked;
+    private boolean onFire;
+    private double lastBroadcastX, lastBroadcastY, lastBroadcastZ;
+    private float lastBroadcastYaw, lastBroadcastPitch, lastBroadcastHeadYaw;
+
+    public Mob(World world, MobType type, double x, double y, double z) {
+        super(world);
+        if (type == null) throw new IllegalArgumentException("mob type cannot be null");
+        this.type = type;
+        setPosition(x, y, z);
+        setRotation((float) (RANDOM.nextDouble() * 360.0), 0.0f);
+        this.headYaw = this.yaw;
+        this.maxHealth = type.maxHealth();
+        this.health = type.maxHealth();
+        this.homeX = x;
+        this.homeY = y;
+        this.homeZ = z;
+        this.lastBroadcastX = x;
+        this.lastBroadcastY = y;
+        this.lastBroadcastZ = z;
+        this.lastBroadcastYaw = this.yaw;
+        this.ambientTimer = 40 + RANDOM.nextInt(60);
+    }
+
+    public MobType type() { return type; }
+
+    @Override
+    public boolean isPlayer() { return false; }
+
+    /** Applies damage from a player and routes the client feedback packets. */
+    public boolean hurt(float amount, ServerPlayer attacker) {
+        if (!isAlive() || amount <= 0 || !Float.isFinite(amount)) return false;
+        if (attacker != null) {
+            killer = attacker;
+            // An enderman that is hit stays angry, even if the player later looks away.
+            if (type.behavior() == MobType.Behavior.TELEPORT) {
+                provoked = true;
+                target = attacker;
+            }
+        }
+        damage(amount);
+        Effects.hurtFlash(world, x, y, z, entityId, yaw);
+        if (type.hurtSound() != null) {
+            Effects.sound(world, x, y, z, type.hurtSound(), SoundCategory.HOSTILE, 1.0f, 1.0f);
+        }
+        if (isAlive()) sendHealth();
+        if (type.behavior() == MobType.Behavior.TELEPORT && teleportCooldown <= 0) {
+            teleportAwayFrom(attacker);
+        }
+        if (!isAlive() && killer != null && type.hostile()) {
+            killer.addExhaustion(0.1f);
+        }
+        return true;
+    }
+
+    @Override
+    protected void onDeath() {
+        broadcastNear(viewer -> new WrapperPlayServerEntityStatus(entityId, Effects.STATUS_DEATH));
+        if (type.deathSound() != null) {
+            Effects.sound(world, x, y, z, type.deathSound(), SoundCategory.HOSTILE, 1.0f, 1.0f);
+        }
+        giveDrops();
+        if (type.behavior() == MobType.Behavior.EXPLOSIVE && explodeFuse >= 0) {
+            explode();
+        }
+        destroyForAllViewers();
+        if (world != null) world.removeEntity(this);
+    }
+
+    @Override
+    public void tick() {
+        if (!alive || world == null) return;
+        if (attackCooldown > 0) attackCooldown--;
+        if (teleportCooldown > 0) teleportCooldown--;
+        if (ambientTimer-- <= 0) {
+            ambientTimer = 80 + RANDOM.nextInt(120);
+            if (type.ambientSound() != null) {
+                Effects.sound(world, x, y, z, type.ambientSound(), SoundCategory.HOSTILE, 0.6f, 1.0f);
+            }
+        }
+
+        updateEnvironment();
+        updateTarget();
+        if (explodeFuse > 0) {
+            tickExplosion();
+        } else {
+            move();
+            updateIdleLook();
+            attack();
+        }
+        tickGraze();
+        tickGravity();
+        updateVisibility();
+        broadcastMovement();
+    }
+
+    // -- AI ------------------------------------------------------------------------------
+
+    private void updateTarget() {
+        if (thinkTimer-- > 0 && target != null && target.isAlive()
+                && target.getWorld() == world && distanceSq(target) < followRangeSq() * 1.5) {
+            return;
+        }
+        thinkTimer = 10 + RANDOM.nextInt(10);
+        target = null;
+        // Passive animals do not hunt players; they only flee from a threat.
+        if (type.behavior() == MobType.Behavior.PASSIVE) return;
+        VibMC server = VibMC.getInstance();
+        if (server == null) return;
+
+        double best = followRangeSq();
+        for (ServerPlayer player : server.getPlayerManager().getOnlinePlayers()) {
+            if (!player.isAlive() || !player.isInWorld() || player.getWorld() != world) continue;
+            if (player.getGameModeEnum() == net.vibmc.player.GameMode.SPECTATOR
+                    || player.getGameModeEnum() == net.vibmc.player.GameMode.CREATIVE) continue;
+            double d = distanceSq(player);
+
+            // Endermen are neutral until provoked by damage or by being stared at in the eyes.
+            if (type.behavior() == MobType.Behavior.TELEPORT && !provoked) {
+                if (d < 16 * 16 && isLookingAtMe(player)) {
+                    provoked = true;
+                    target = player;
+                    Effects.sound(world, x, y, z, Sounds.ENTITY_ENDERMAN_STARE,
+                            SoundCategory.HOSTILE, 1.0f, 1.0f);
+                }
+                continue;
+            }
+            if (d < best) {
+                best = d;
+                target = player;
+            }
+        }
+    }
+
+    /** Whether the player's view ray passes close enough to this mob's eyes to anger it. */
+    private boolean isLookingAtMe(ServerPlayer player) {
+        double yaw = Math.toRadians(player.getYaw());
+        double pitch = Math.toRadians(player.getPitch());
+        double cosPitch = Math.cos(pitch);
+        double dx = -Math.sin(yaw) * cosPitch;
+        double dy = -Math.sin(pitch);
+        double dz = Math.cos(yaw) * cosPitch;
+
+        double tx = x - player.getX();
+        double ty = y + 1.8 - (player.getY() + 1.62);
+        double tz = z - player.getZ();
+        double length = Math.sqrt(tx * tx + ty * ty + tz * tz);
+        if (length < 0.001) return true;
+        double dot = (dx * tx + dy * ty + dz * tz) / length;
+        return dot > 0.94; // roughly a 20 degree cone around the mob's eyes
+    }
+
+    private double followRangeSq() {
+        double range = type.followRange();
+        return range * range;
+    }
+
+    private double distanceSq(ServerPlayer player) {
+        double dx = player.getX() - x;
+        double dy = player.getY() - y;
+        double dz = player.getZ() - z;
+        return dx * dx + dy * dy + dz * dz;
+    }
+
+    private void move() {
+        double mx = 0, mz = 0;
+        if (target != null && type.hostile()) {
+            double dx = target.getX() - x;
+            double dz = target.getZ() - z;
+            double len = Math.sqrt(dx * dx + dz * dz);
+            if (len > 0.001) {
+                boolean ranged = type.behavior() == MobType.Behavior.RANGED
+                        || type.behavior() == MobType.Behavior.DRAGON;
+                if (ranged) {
+                    // Ranged mobs kite: retreat when crowded, close in when too far, and
+                    // strafe at mid range so they keep firing instead of hugging the player.
+                    if (len < 7.0) {
+                        mx = -dx / len * type.moveSpeed();
+                        mz = -dz / len * type.moveSpeed();
+                    } else if (len > 12.0) {
+                        mx = dx / len * type.moveSpeed();
+                        mz = dz / len * type.moveSpeed();
+                    } else {
+                        mx = -dz / len * type.moveSpeed() * 0.6 * strafeDirection;
+                        mz = dx / len * type.moveSpeed() * 0.6 * strafeDirection;
+                    }
+                } else if (len > 1.6) {
+                    mx = dx / len * type.moveSpeed();
+                    mz = dz / len * type.moveSpeed();
+                }
+            }
+        } else if (type.behavior() == MobType.Behavior.PASSIVE) {
+            // Once hurt, an animal keeps running from that player no matter how far away they
+            // get. Nearby players also make skittish animals move away before any damage.
+            ServerPlayer threat = passiveThreat();
+            if (threat != null) {
+                double dx = x - threat.getX();
+                double dz = z - threat.getZ();
+                double len = Math.sqrt(dx * dx + dz * dz);
+                if (len > 0.001) {
+                    mx = dx / len * type.moveSpeed() * 2.0;
+                    mz = dz / len * type.moveSpeed() * 2.0;
+                }
+            } else if (RANDOM.nextInt(80) == 0) {
+                double angle = RANDOM.nextDouble() * Math.PI * 2;
+                mx = Math.cos(angle) * type.moveSpeed();
+                mz = Math.sin(angle) * type.moveSpeed();
+            }
+        }
+
+        // Keep natural spawns from wandering to the other side of the world.
+        double homeDx = x - homeX, homeDz = z - homeZ;
+        if (homeDx * homeDx + homeDz * homeDz > 64 * 64 && target == null) {
+            mx -= homeDx * 0.01;
+            mz -= homeDz * 0.01;
+        }
+
+        if (mx != 0 || mz != 0) {
+            moveHorizontal(mx, mz);
+            double targetYaw = Math.toDegrees(Math.atan2(-mx, mz));
+            this.yaw = lerpAngle(this.yaw, (float) targetYaw, 0.2f);
+            this.headYaw = lerpAngle(this.headYaw, (float) targetYaw, 0.3f);
+            if (RANDOM.nextInt(40) == 0) strafeDirection = -strafeDirection;
+        }
+
+        if (target != null && type.flying()) {
+            double dy = target.getY() + 2.0 - y;
+            y += Math.max(-0.05, Math.min(0.05, dy * 0.02));
+        }
+    }
+
+    private ServerPlayer passiveThreat() {
+        if (killer != null && killer.isAlive() && killer.getWorld() == world) return killer;
+        VibMC server = VibMC.getInstance();
+        if (server == null) return null;
+        ServerPlayer nearest = null;
+        double best = 8.0 * 8.0;
+        for (ServerPlayer player : server.getPlayerManager().getOnlinePlayers()) {
+            if (!player.isAlive() || !player.isInWorld() || player.getWorld() != world) continue;
+            if (player.getGameModeEnum() == net.vibmc.player.GameMode.SPECTATOR
+                    || player.getGameModeEnum() == net.vibmc.player.GameMode.CREATIVE) continue;
+            double d = distanceSq(player);
+            if (d < best) {
+                best = d;
+                nearest = player;
+            }
+        }
+        return nearest;
+    }
+
+    /** Horizontal movement with axis separation and a one-block step-up for stairs/slabs. */
+    private void moveHorizontal(double mx, double mz) {
+        double nx = x + mx, nz = z + mz;
+        if (canStand(nx, y, nz)) {
+            x = nx;
+            z = nz;
+            return;
+        }
+        if (canStand(nx, y + 1.0, nz) && canStand(x, y + 1.0, z)) {
+            x = nx;
+            y += 1.0;
+            z = nz;
+            verticalVelocity = 0;
+            onGround = true;
+            return;
+        }
+        if (canStand(nx, y, z)) x = nx;
+        if (canStand(x, y, nz)) z = nz;
+    }
+
+    private boolean canStand(double bx, double by, double bz) {
+        return !isSolid(bx, by, bz) && !isSolid(bx, by + 1.0, bz);
+    }
+
+    private void tickGravity() {
+        if (type.flying()) {
+            verticalVelocity = 0;
+            return;
+        }
+        int floorY = (int) Math.floor(y - 0.05);
+        if (isSolid(x, floorY, z) && y <= floorY + 1.02) {
+            y = floorY + 1.0;
+            verticalVelocity = 0;
+            onGround = true;
+            return;
+        }
+        onGround = false;
+        verticalVelocity = Math.max(-1.2, verticalVelocity - 0.08);
+        double nextY = Math.max(-64, y + verticalVelocity);
+        int nextFloorY = (int) Math.floor(nextY - 0.05);
+        if (verticalVelocity < 0 && isSolid(x, nextFloorY, z) && nextY <= nextFloorY + 1.0) {
+            y = nextFloorY + 1.0;
+            verticalVelocity = 0;
+            onGround = true;
+        } else {
+            y = nextY;
+        }
+    }
+
+    private boolean isSolid(double bx, double by, double bz) {
+        WrappedBlockState state = world.getBlockAt((int) Math.floor(bx), (int) Math.floor(by),
+                (int) Math.floor(bz));
+        return Blocks.isSolid(state);
+    }
+
+    /** Undead mobs burn whenever they are exposed to daylight, target or no target. */
+    private void updateEnvironment() {
+        boolean undead = type == MobType.ZOMBIE || type == MobType.SKELETON;
+        boolean exposed = world.environment() == WorldEnvironment.OVERWORLD
+                && world.timeSystem().timeOfDay() < 12000
+                && world.getHighestBlockY((int) Math.floor(x), (int) Math.floor(z)) < y;
+        if (undead && exposed) {
+            setOnFire(true);
+            if (++fireTicks % 20 == 0) hurt(1.0f, null);
+        } else {
+            fireTicks = 0;
+            if (onFire) setOnFire(false);
+        }
+    }
+
+    /** Idle mobs occasionally glance away from the direction their body is facing. */
+    private void updateIdleLook() {
+        if (target != null) {
+            headYaw = lerpAngle(headYaw, yaw, 0.3f);
+            return;
+        }
+        if (idleLookTimer-- > 0) return;
+        idleLookTimer = 60 + RANDOM.nextInt(120);
+        headYaw = lerpAngle(yaw, (float) (RANDOM.nextDouble() * 360.0), 1.0f);
+        broadcastHeadLook();
+    }
+
+    /** Sheep and cows graze the grass under them down to dirt and eat it. */
+    private void tickGraze() {
+        if (type != MobType.SHEEP && type != MobType.COW) return;
+        if (grazeTimer-- > 0 || !onGround) return;
+        grazeTimer = 200 + RANDOM.nextInt(200);
+        int bx = (int) Math.floor(x), by = (int) Math.floor(y) - 1, bz = (int) Math.floor(z);
+        if (!Blocks.same(world.getBlockAt(bx, by, bz), Blocks.GRASS)) return;
+        world.setBlockAndUpdate(bx, by, bz, Blocks.DIRT);
+        Effects.sound(world, x, y, z, Sounds.ENTITY_GENERIC_EAT, SoundCategory.NEUTRAL, 0.8f, 1.0f);
+    }
+
+    private void attack() {
+        if (attackCooldown > 0 || target == null) return;
+        double d = distanceSq(target);
+        if (type.behavior() == MobType.Behavior.RANGED || type.behavior() == MobType.Behavior.DRAGON) {
+            if (d > 256 || d < 4) return;
+            Effects.swing(world, x, y, z, entityId, InteractionHand.MAIN_HAND);
+            fireProjectile();
+            attackCooldown = Math.max(10, type.attackInterval());
+            return;
+        }
+        if (d > 4.0) return;
+        // Creepers have no melee damage of their own: their attack is the fuse.
+        if (type.behavior() == MobType.Behavior.EXPLOSIVE) {
+            if (explodeFuse < 0) {
+                explodeFuse = 30;
+                Effects.sound(world, x, y, z, Sounds.ENTITY_CREEPER_PRIMED, SoundCategory.HOSTILE, 1.0f, 1.0f);
+            }
+            return;
+        }
+        if (type.attackDamage() <= 0) return;
+        float damage = type.attackDamage();
+        Effects.swing(world, x, y, z, entityId, InteractionHand.MAIN_HAND);
+        if (target.hurt(damage, net.vibmc.entity.DamageSource.MOB, type.displayName())) {
+            double dx = target.getX() - x, dz = target.getZ() - z;
+            double len = Math.sqrt(dx * dx + dz * dz);
+            if (len > 0.001) {
+                target.getUser().sendPacket(new WrapperPlayServerEntityVelocity(target.getEntityId(),
+                        new Vector3d(dx / len * 0.35, 0.32, dz / len * 0.35)));
+            }
+            attackCooldown = Math.max(10, type.attackInterval());
+        }
+    }
+
+    private void fireProjectile() {
+        if (target == null) return;
+        MobProjectile projectile = new MobProjectile(world, this, target,
+                projectileType(), type.attackDamage());
+        world.addEntity(projectile);
+        MobProjectile.spawnToViewers(projectile);
+        if (type.entityType() == com.github.retrooper.packetevents.protocol.entity.type.EntityTypes.BLAZE) {
+            Effects.sound(world, x, y, z, com.github.retrooper.packetevents.protocol.sound.Sounds.ENTITY_BLAZE_SHOOT,
+                    SoundCategory.HOSTILE, 1.0f, 1.0f);
+        } else if (type.entityType() == com.github.retrooper.packetevents.protocol.entity.type.EntityTypes.GHAST) {
+            Effects.sound(world, x, y, z, com.github.retrooper.packetevents.protocol.sound.Sounds.ENTITY_GHAST_SHOOT,
+                    SoundCategory.HOSTILE, 1.0f, 1.0f);
+        } else if (type == MobType.ENDER_DRAGON) {
+            Effects.sound(world, x, y, z,
+                    com.github.retrooper.packetevents.protocol.sound.Sounds.ENTITY_ENDER_DRAGON_SHOOT,
+                    SoundCategory.HOSTILE, 1.0f, 1.0f);
+        }
+    }
+
+    private com.github.retrooper.packetevents.protocol.entity.type.EntityType projectileType() {
+        if (type == MobType.BLAZE) {
+            return com.github.retrooper.packetevents.protocol.entity.type.EntityTypes.SMALL_FIREBALL;
+        }
+        if (type == MobType.GHAST) {
+            return com.github.retrooper.packetevents.protocol.entity.type.EntityTypes.FIREBALL;
+        }
+        if (type == MobType.ENDER_DRAGON) {
+            return com.github.retrooper.packetevents.protocol.entity.type.EntityTypes.DRAGON_FIREBALL;
+        }
+        return com.github.retrooper.packetevents.protocol.entity.type.EntityTypes.ARROW;
+    }
+
+    private void tickExplosion() {
+        explodeFuse--;
+        if (explodeFuse <= 0) {
+            die();
+            return;
+        }
+        if (RANDOM.nextInt(4) == 0) {
+            Effects.sound(world, x, y, z,
+                    com.github.retrooper.packetevents.protocol.sound.Sounds.ENTITY_CREEPER_PRIMED,
+                    SoundCategory.HOSTILE, 0.5f, 1.0f);
+        }
+    }
+
+    private void explode() {
+        double radius = 3.0;
+        // Players live in the world entity list, so explosions work from world state alone and
+        // do not depend on a global server instance being available.
+        for (net.vibmc.entity.Entity entity : world.getEntities()) {
+            if (!(entity instanceof ServerPlayer)) continue;
+            ServerPlayer player = (ServerPlayer) entity;
+            if (!player.isAlive() || player.getWorld() != world) continue;
+            double dx = player.getX() - x, dy = player.getY() - y, dz = player.getZ() - z;
+            double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (distance > radius) continue;
+            float damage = (float) Math.max(1.0, 8.0 * (1.0 - distance / radius));
+            player.hurt(damage, net.vibmc.entity.DamageSource.EXPLOSION, type.displayName());
+        }
+        Effects.sound(world, x, y, z,
+                com.github.retrooper.packetevents.protocol.sound.Sounds.ENTITY_GENERIC_EXPLODE,
+                SoundCategory.HOSTILE, 1.0f, 1.0f);
+    }
+
+    private void teleportAwayFrom(ServerPlayer attacker) {
+        teleportCooldown = 40;
+        double angle = RANDOM.nextDouble() * Math.PI * 2;
+        double distance = 4 + RANDOM.nextDouble() * 8;
+        double nx = x + Math.cos(angle) * distance;
+        double nz = z + Math.sin(angle) * distance;
+        int ny = world.findSafeSpawnY((int) Math.floor(nx), (int) Math.floor(nz));
+        setPositionAndRotation(nx, ny, nz, (float) (RANDOM.nextDouble() * 360.0), 0.0f);
+        this.headYaw = this.yaw;
+        broadcastNear(viewer -> new WrapperPlayServerEntityTeleport(entityId,
+                new Vector3d(x, y, z), yaw, pitch, onGround));
+        lastBroadcastX = x;
+        lastBroadcastY = y;
+        lastBroadcastZ = z;
+        lastBroadcastYaw = yaw;
+        lastBroadcastPitch = pitch;
+        lastBroadcastHeadYaw = headYaw;
+        if (attacker != null) {
+            Effects.sound(world, x, y, z,
+                    com.github.retrooper.packetevents.protocol.sound.Sounds.ENTITY_ENDERMAN_TELEPORT,
+                    SoundCategory.HOSTILE, 1.0f, 1.0f);
+        }
+    }
+
+    private void setOnFire(boolean value) {
+        if (onFire == value) return;
+        onFire = value;
+        broadcastMetadata();
+    }
+
+    // -- Visibility and packets ----------------------------------------------------------
+
+    private void updateVisibility() {
+        VibMC server = VibMC.getInstance();
+        if (server == null) return;
+        for (ServerPlayer player : server.getPlayerManager().getOnlinePlayers()) {
+            boolean shouldSee = player.isInWorld() && player.getWorld() == world
+                    && distanceSq(player) <= VIEW_RADIUS_SQ;
+            if (shouldSee && !viewers.contains(player.getUuid())) {
+                spawnTo(player);
+                viewers.add(player.getUuid());
+            } else if (!shouldSee && viewers.contains(player.getUuid())) {
+                player.getUser().sendPacket(new WrapperPlayServerDestroyEntities(entityId));
+                viewers.remove(player.getUuid());
+            }
+        }
+        // Despawn ordinary mobs nobody has seen for a while once all players are far away.
+        // The Ender Dragon is persistent: it belongs to the dimension, not to one player.
+        if (target == null && viewers.isEmpty() && type != MobType.ENDER_DRAGON) {
+            despawnTicks++;
+            if (despawnTicks > 400 && distanceToNearestPlayerSq() > DESPAWN_DISTANCE_SQ) {
+                despawn();
+            }
+        } else {
+            despawnTicks = 0;
+        }
+    }
+
+    private double distanceToNearestPlayerSq() {
+        VibMC server = VibMC.getInstance();
+        if (server == null) return Double.MAX_VALUE;
+        double nearest = Double.MAX_VALUE;
+        for (ServerPlayer player : server.getPlayerManager().getOnlinePlayers()) {
+            if (!player.isInWorld() || player.getWorld() != world) continue;
+            nearest = Math.min(nearest, distanceSq(player));
+        }
+        return nearest;
+    }
+
+    private void despawn() {
+        alive = false;
+        destroyForAllViewers();
+        if (world != null) world.removeEntity(this);
+    }
+
+    private void spawnTo(ServerPlayer player) {
+        User user = player.getUser();
+        ClientVersion version = user.getClientVersion();
+        List<EntityData<?>> metadata = metadata(version);
+        Vector3d position = new Vector3d(x, y, z);
+        Vector3d velocity = new Vector3d(0, 0, 0);
+        if (version.isNewerThanOrEquals(ClientVersion.V_1_19)) {
+            // Spawn Living Entity was removed in 1.19. Modern clients use Spawn Entity for every
+            // living mob and take health/flags from a separate metadata packet.
+            user.sendPacket(new WrapperPlayServerSpawnEntity(entityId, Optional.of(uuid),
+                    type.entityType(), position, pitch, yaw, headYaw, 0, Optional.of(velocity)));
+            user.sendPacket(new WrapperPlayServerEntityMetadata(entityId, metadata));
+        } else {
+            user.sendPacket(new WrapperPlayServerSpawnLivingEntity(entityId, uuid, type.entityType(),
+                    position, yaw, pitch, headYaw, velocity, metadata));
+        }
+        if (type.mainHandItem() != null) {
+            user.sendPacket(new WrapperPlayServerEntityEquipment(entityId,
+                    Collections.singletonList(new Equipment(EquipmentSlot.MAIN_HAND,
+                            ItemStack.builder().type(type.mainHandItem()).amount(1).build()))));
+        }
+        user.sendPacket(attributesPacket(version));
+        lastBroadcastX = x;
+        lastBroadcastY = y;
+        lastBroadcastZ = z;
+        lastBroadcastYaw = yaw;
+        lastBroadcastPitch = pitch;
+        lastBroadcastHeadYaw = headYaw;
+    }
+
+    private void destroyForAllViewers() {
+        VibMC server = VibMC.getInstance();
+        if (server == null) return;
+        for (ServerPlayer player : server.getPlayerManager().getOnlinePlayers()) {
+            if (viewers.contains(player.getUuid())) {
+                player.getUser().sendPacket(new WrapperPlayServerDestroyEntities(entityId));
+            }
+        }
+        viewers.clear();
+    }
+
+    private void broadcastMovement() {
+        double dx = x - lastBroadcastX;
+        double dy = y - lastBroadcastY;
+        double dz = z - lastBroadcastZ;
+        boolean moved = Math.abs(dx) + Math.abs(dy) + Math.abs(dz) > 0.0001;
+        boolean rotated = Math.abs(yaw - lastBroadcastYaw) + Math.abs(pitch - lastBroadcastPitch) > 0.5f;
+        if (!moved && !rotated) return;
+        double deltaSq = dx * dx + dy * dy + dz * dz;
+        final boolean teleport = deltaSq > 64 * 64;
+        final double fdx = dx, fdy = dy, fdz = dz;
+        broadcastNear(viewer -> {
+            if (teleport) {
+                return new WrapperPlayServerEntityTeleport(entityId, new Vector3d(x, y, z),
+                        yaw, pitch, onGround);
+            }
+            return new WrapperPlayServerEntityRelativeMove(entityId, fdx, fdy, fdz, onGround);
+        });
+        if (rotated) {
+            broadcastNear(viewer -> new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityRotation(
+                    entityId, yaw, pitch, onGround));
+        }
+        if (Math.abs(headYaw - lastBroadcastHeadYaw) > 0.5f) broadcastHeadLook();
+        lastBroadcastX = x;
+        lastBroadcastY = y;
+        lastBroadcastZ = z;
+        lastBroadcastYaw = yaw;
+        lastBroadcastPitch = pitch;
+    }
+
+    private void broadcastHeadLook() {
+        broadcastNear(viewer -> new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityHeadLook(
+                entityId, headYaw));
+        lastBroadcastHeadYaw = headYaw;
+    }
+
+    private void broadcastMetadata() {
+        broadcastNear(viewer -> new WrapperPlayServerEntityMetadata(entityId,
+                metadata(viewer.getUser().getClientVersion())));
+    }
+
+    private void sendHealth() {
+        broadcastNear(viewer -> new WrapperPlayServerEntityMetadata(entityId,
+                healthMetadata(viewer.getUser().getClientVersion())));
+    }
+
+    private List<EntityData<?>> metadata(ClientVersion version) {
+        List<EntityData<?>> data = new ArrayList<>();
+        byte flags = onFire ? (byte) 0x01 : (byte) 0;
+        data.add(new EntityData<>(0, EntityDataTypes.BYTE, flags));
+        if (version.isOlderThan(ClientVersion.V_1_9)) {
+            data.add(new EntityData<>(1, EntityDataTypes.SHORT, (short) 300));
+        } else {
+            data.add(new EntityData<>(1, EntityDataTypes.INT, 300));
+            // Pose arrived in 1.14. It tells modern clients the entity is upright, so movement
+            // packets animate walking instead of sliding a static model across the ground.
+            if (version.isNewerThanOrEquals(ClientVersion.V_1_14)) {
+                data.add(new EntityData<>(6, EntityDataTypes.ENTITY_POSE, EntityPose.STANDING));
+            }
+        }
+        data.addAll(healthMetadata(version));
+        return data;
+    }
+
+    private List<EntityData<?>> healthMetadata(ClientVersion version) {
+        return Collections.singletonList(new EntityData<>(healthIndex(version), EntityDataTypes.FLOAT, health));
+    }
+
+    /**
+     * Health moved as the base entity layout grew: index 5 before 1.9, 7 from 1.9 through
+     * 1.13, 8 once pose was added in 1.14, and 9 from 1.17 once freezing ticks were inserted.
+     */
+    private static int healthIndex(ClientVersion version) {
+        if (version.isOlderThan(ClientVersion.V_1_9)) return 5;
+        if (version.isOlderThan(ClientVersion.V_1_14)) return 7;
+        if (version.isOlderThan(ClientVersion.V_1_17)) return 8;
+        return 9;
+    }
+
+    private WrapperPlayServerUpdateAttributes attributesPacket(ClientVersion version) {
+        List<WrapperPlayServerUpdateAttributes.Property> properties = new ArrayList<>();
+        properties.add(property(Attributes.MAX_HEALTH, maxHealth));
+        properties.add(property(Attributes.MOVEMENT_SPEED, type.moveSpeed()));
+        properties.add(property(Attributes.FOLLOW_RANGE, type.followRange()));
+        properties.add(property(Attributes.ATTACK_DAMAGE, type.attackDamage()));
+        properties.add(property(Attributes.ARMOR, 0.0));
+        properties.add(property(Attributes.KNOCKBACK_RESISTANCE, type == MobType.ENDER_DRAGON ? 1.0 : 0.0));
+        return new WrapperPlayServerUpdateAttributes(entityId, properties);
+    }
+
+    private static WrapperPlayServerUpdateAttributes.Property property(Attribute attribute, double value) {
+        return new WrapperPlayServerUpdateAttributes.Property(attribute, value, Collections.emptyList());
+    }
+
+    private void broadcastNear(java.util.function.Function<ServerPlayer, PacketWrapper<?>> factory) {
+        if (world == null) return;
+        double limit = VIEW_RADIUS * VIEW_RADIUS;
+        for (net.vibmc.entity.Entity entity : world.getEntities()) {
+            if (!(entity instanceof ServerPlayer)) continue;
+            ServerPlayer viewer = (ServerPlayer) entity;
+            if (!viewer.isInWorld() || !viewers.contains(viewer.getUuid())) continue;
+            double dx = viewer.getX() - x, dy = viewer.getY() - y, dz = viewer.getZ() - z;
+            if (dx * dx + dy * dy + dz * dz > limit) continue;
+            PacketWrapper<?> packet = factory.apply(viewer);
+            if (packet != null && viewer.getUser() != null) viewer.getUser().sendPacket(packet);
+        }
+    }
+
+    private static float lerpAngle(float current, float target, float factor) {
+        float diff = ((target - current + 540) % 360) - 180;
+        return current + diff * factor;
+    }
+
+    private void giveDrops() {
+        if (killer == null || !killer.isAlive() || !killer.isInWorld()) return;
+        for (MobType.Drop drop : type.drops()) {
+            if (drop.chance() < 1.0f && RANDOM.nextFloat() > drop.chance()) continue;
+            int count = drop.min() + RANDOM.nextInt(Math.max(1, drop.max() - drop.min() + 1));
+            if (count <= 0) continue;
+            ItemEntity dropEntity = new ItemEntity(world,
+                    ItemStack.builder().type(drop.item()).amount(count).build(),
+                    x, y + 0.2, z, killer.getUuid());
+            world.addEntity(dropEntity);
+            ItemEntity.spawnToViewers(dropEntity);
+        }
+        Logger logger = VibMC.getInstance() != null ? VibMC.getInstance().getLogger() : null;
+        if (logger != null) {
+            logger.debug("%s dropped loot for %s", type.displayName(), killer.getUsername());
+        }
+    }
+
+    public boolean isOnFire() { return onFire; }
+    public ServerPlayer target() { return target; }
+}

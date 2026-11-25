@@ -4,7 +4,9 @@ import com.github.retrooper.packetevents.protocol.item.type.ItemType;
 import com.github.retrooper.packetevents.protocol.player.ClientVersion;
 import com.github.retrooper.packetevents.protocol.world.states.type.StateType;
 import com.github.retrooper.packetevents.resources.ResourceLocation;
+import com.github.retrooper.packetevents.wrapper.configuration.server.WrapperConfigServerRegistryData;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerTags;
+import net.vibmc.registry.RegistryDataCodec;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -198,6 +200,29 @@ public final class PacketEventsTags {
                 addBannerPatternTag(bannerPatterns, version, "pattern_item/mojang", "mojang");
                 addBannerPatternTag(bannerPatterns, version, "pattern_item/piglin", "piglin");
                 addBannerPatternTag(bannerPatterns, version, "pattern_item/skull", "skull");
+            }
+        }
+
+        if (version.isNewerThanOrEquals(ClientVersion.V_26_3)) {
+            // 26.3 resolves the default values of item components as holder sets during configuration
+            // freeze, so these three block_transformer tags must exist even when empty.
+            List<WrapperConfigServerRegistryData.RegistryElement> transformers =
+                    RegistryDataCodec.splitRegistries(version).get(ResourceLocation.minecraft("block_transformer"));
+            List<WrapperPlayServerTags.Tag> blockTransformers = registries.computeIfAbsent(
+                    ResourceLocation.minecraft("block_transformer"), ignored -> new ArrayList<>());
+            if (transformers != null) {
+                for (String tagName : Arrays.asList("axe", "hoe", "shovel")) {
+                    ResourceLocation key = ResourceLocation.minecraft(tagName);
+                    int id = -1;
+                    for (int i = 0; i < transformers.size(); i++) {
+                        if (transformers.get(i).getId().equals(key)) {
+                            id = i;
+                            break;
+                        }
+                    }
+                    addOrReplace(blockTransformers, new WrapperPlayServerTags.Tag(key,
+                            id >= 0 ? Collections.singletonList(id) : Collections.emptyList()));
+                }
             }
         }
 

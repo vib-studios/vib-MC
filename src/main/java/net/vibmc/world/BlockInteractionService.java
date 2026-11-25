@@ -77,8 +77,8 @@ public final class BlockInteractionService {
         // Anyone still looking into this container would otherwise keep a live handle to its
         // inventory and could take the contents out again after the breaker received them.
         closeViewers(world, x, y, z);
-        // Breaking a container spills nothing (there are no item entities), so hand the
-        // contents to the breaker rather than destroying them.
+        // Containers have no block/item form yet, so hand their contents to the breaker
+        // rather than destroying them. Ordinary block drops become real item entities below.
         net.vibmc.inventory.Inventory container = world.blockEntities().remove(x, y, z);
         if (container != null) {
             for (ItemStack stored : container.getSlots()) {
@@ -89,7 +89,12 @@ public final class BlockInteractionService {
         if (player.getGameModeEnum() == GameMode.CREATIVE) { player.sendInventory(); return; }
         ItemStack held = player.getInventory().getSlot(player.getHeldItemSlot());
         ItemStack drop = BlockDrops.drop(existing, held, RANDOM);
-        if (!drop.isEmpty()) player.getInventory().addItem(drop);
+        if (!drop.isEmpty()) {
+            net.vibmc.entity.mob.ItemEntity item = new net.vibmc.entity.mob.ItemEntity(world, drop,
+                    x + 0.5, y + 0.5, z + 0.5, player.getUuid());
+            world.addEntity(item);
+            net.vibmc.entity.mob.ItemEntity.spawnToViewers(item);
+        }
         damageTool(player, held);
         player.addExhaustion(0.005f);
         player.sendInventory();

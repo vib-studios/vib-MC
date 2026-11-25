@@ -2,6 +2,11 @@ package net.vibmc.entity;
 
 import net.vibmc.inventory.Inventory;
 import com.github.retrooper.packetevents.protocol.item.ItemStack;
+import com.github.retrooper.packetevents.protocol.player.ClientVersion;
+import com.github.retrooper.packetevents.protocol.player.Combat;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerCombatEvent;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerDeathCombatEvent;
+import net.kyori.adventure.text.Component;
 import com.github.retrooper.packetevents.protocol.player.User;
 import io.netty.channel.Channel;
 import net.vibmc.network.ProtocolState;
@@ -158,15 +163,15 @@ public class ServerPlayer extends Entity {
         lastAttacker=attacker;
         damage(applied);
         sendHealth();
-        net.vibmc.world.Effects.status(this,net.vibmc.world.Effects.STATUS_HURT);
+        net.vibmc.world.Effects.hurtFlash(world, x, y, z, getEntityId(), yaw);
         if(source.hurtSound()!=null)net.vibmc.world.Effects.sound(world,x,y,z,source.hurtSound(),
                 com.github.retrooper.packetevents.protocol.sound.SoundCategory.PLAYER,1.0f,1.0f);
         return true;
     }
 
     /**
-     * Death effects and the death message. The inventory is deliberately kept: vib-MC has no
-     * item entities, so dropping it would destroy it with no way to get it back.
+     * Death effects and the death message. The inventory is deliberately kept on death for now;
+     * mob and block drops already use real item entities, but player death drops are not wired up yet.
      */
     @Override
     protected void onDeath(){
@@ -175,15 +180,31 @@ public class ServerPlayer extends Entity {
         net.vibmc.world.Effects.sound(world,x,y,z,
                 com.github.retrooper.packetevents.protocol.sound.Sounds.ENTITY_PLAYER_DEATH,
                 com.github.retrooper.packetevents.protocol.sound.SoundCategory.PLAYER,1.0f,1.0f);
-        VibMC server=VibMC.getInstance();
-        if(server==null||username==null)return;
-        String message=lastDamageSource.deathMessage(username,lastAttacker);
+        if (username == null) return;
+        String message = lastDamageSource.deathMessage(username, lastAttacker);
+        // Chat alone leaves the modern death screen with just "You died"; the combat event is
+        // what makes the client show the actual reason under that title.
+        sendDeathReason(message);
+        VibMC server = VibMC.getInstance();
+        if (server == null) return;
         server.getPlayerManager().broadcastMessage(net.vibmc.network.JsonText.component(message));
         server.getLogger().info("%s", message);
     }
 
     /** Gameplay packets decoded on Netty but not yet applied on the tick thread. */
     public java.util.concurrent.atomic.AtomicInteger pendingActions(){return pendingActions;}
+
+    /** Sends the death reason in the layout understood by this player's client version. */
+    private void sendDeathReason(String message) {
+        if (user == null || message == null) return;
+        Component reason = Component.text(message);
+        if (user.getClientVersion().isOlderThan(ClientVersion.V_1_17)) {
+            send(new WrapperPlayServerCombatEvent(Combat.ENTITY_DEAD, getEntityId(), 0, reason));
+        } else {
+            send(new WrapperPlayServerDeathCombatEvent(getEntityId(), null, reason));
+        }
+    }
+
     public boolean isSneaking(){return sneaking;}
     public void setSneaking(boolean value){sneaking=value;}
     public boolean isSprinting(){return sprinting;}

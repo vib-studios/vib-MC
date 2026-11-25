@@ -111,6 +111,24 @@ class RegistryDataCodecTest {
     }
 
     @Test
+    void twentySixThreeHasRegistriesAddedInThatRelease() {
+        Map<ResourceLocation, List<WrapperConfigServerRegistryData.RegistryElement>> regs =
+                RegistryDataCodec.splitRegistries(ClientVersion.V_26_3);
+        List<WrapperConfigServerRegistryData.RegistryElement> transformers =
+                regs.get(new ResourceLocation("minecraft:block_transformer"));
+        assertNotNull(transformers, "26.3 should send the block_transformer registry");
+        assertFalse(transformers.isEmpty());
+        assertTrue(transformers.stream().allMatch(e -> e.getData() instanceof NBTList));
+        List<WrapperConfigServerRegistryData.RegistryElement> patterns =
+                regs.get(new ResourceLocation("minecraft:decorated_pot_pattern"));
+        assertNotNull(patterns, "26.3 should send the decorated_pot_pattern registry");
+        assertFalse(patterns.isEmpty());
+        assertTrue(patterns.stream().allMatch(e -> e.getData() instanceof NBTCompound));
+        // 26.2 registries must still be present for 26.3 clients.
+        assertNotNull(regs.get(new ResourceLocation("minecraft:sulfur_cube_archetype")));
+    }
+
+    @Test
     void legacyClientsReturnEmptyCompound() {
         assertTrue(RegistryDataCodec.create(ClientVersion.V_1_12_2).isEmpty());
     }

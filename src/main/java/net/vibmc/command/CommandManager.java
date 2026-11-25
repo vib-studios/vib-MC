@@ -39,6 +39,7 @@ public final class CommandManager {
         register(new DeopCommand());
         register(new KickCommand());
         register(new DimensionCommand());
+        register(new SpawnMobCommand());
     }
 
     public void register(Command command) {
