@@ -61,6 +61,7 @@ public class Mob extends Entity {
     private static final double FLYING_RADIUS = 0.45;
     private static final double MOB_HEIGHT = 1.8;
     private static final double COLLISION_STEP = 0.2;
+    private static final double LINE_OF_SIGHT_STEP = 0.25;
     private static final double PASSIVE_FLEE_SPEED = 1.4;
     private static final int PASSIVE_FLEE_TICKS = 80;
     private static final int PASSIVE_CALM_TICKS = 100;
@@ -88,6 +89,7 @@ public class Mob extends Entity {
     private double verticalVelocity;
     private int strafeDirection = RANDOM.nextBoolean() ? 1 : -1;
     private boolean provoked;
+    private ServerPlayer provoker;
     private boolean onFire;
     private double lastBroadcastX, lastBroadcastY, lastBroadcastZ;
     private float lastBroadcastYaw, lastBroadcastPitch, lastBroadcastHeadYaw;
@@ -131,6 +133,7 @@ public class Mob extends Entity {
             // An enderman that is hit stays angry, even if the player later looks away.
             if (type.behavior() == MobType.Behavior.TELEPORT) {
                 provoked = true;
+                provoker = attacker;
                 target = attacker;
             }
         }
@@ -197,10 +200,42 @@ public class Mob extends Entity {
 
     private void updateTarget() {
         if (thinkTimer-- > 0 && target != null && target.isAlive()
-                && target.getWorld() == world && distanceSq(target) < followRangeSq() * 1.5) {
+                && target.getWorld() == world && distanceSq(target) < followRangeSq() * 1.5
+                && (type.behavior() != MobType.Behavior.TELEPORT
+                    || (provoked && target == provoker))) {
             return;
         }
         thinkTimer = 10 + RANDOM.nextInt(10);
+
+        // Endermen stay angry only at the player who hurt or stared at them. Forgetting that
+        // player makes them neutral again instead of retaliating against whoever is closest.
+        if (type.behavior() == MobType.Behavior.TELEPORT) {
+            if (provoked && (provoker == null || !provoker.isAlive()
+                    || provoker.getWorld() != world
+                    || distanceSq(provoker) > followRangeSq() * 1.5
+                    || !hasLineOfSight(provoker))) {
+                provoked = false;
+                provoker = null;
+            }
+            if (provoked) {
+                target = provoker;
+                return;
+            }
+            target = null;
+            for (ServerPlayer player : playersInWorld()) {
+                if (player.getGameModeEnum() == net.vibmc.player.GameMode.SPECTATOR
+                        || player.getGameModeEnum() == net.vibmc.player.GameMode.CREATIVE) continue;
+                if (distanceSq(player) > 16 * 16 || !isLookingAtMe(player)) continue;
+                provoked = true;
+                provoker = player;
+                target = player;
+                Effects.sound(world, x, y, z, Sounds.ENTITY_ENDERMAN_STARE,
+                        SoundCategory.HOSTILE, 1.0f, 1.0f);
+                return;
+            }
+            return;
+        }
+
         target = null;
         // Passive animals do not hunt players; they only flee from a threat.
         if (type.behavior() == MobType.Behavior.PASSIVE) return;
@@ -210,17 +245,6 @@ public class Mob extends Entity {
             if (player.getGameModeEnum() == net.vibmc.player.GameMode.SPECTATOR
                     || player.getGameModeEnum() == net.vibmc.player.GameMode.CREATIVE) continue;
             double d = distanceSq(player);
-
-            // Endermen are neutral until provoked by damage or by being stared at in the eyes.
-            if (type.behavior() == MobType.Behavior.TELEPORT && !provoked) {
-                if (d < 16 * 16 && isLookingAtMe(player)) {
-                    provoked = true;
-                    target = player;
-                    Effects.sound(world, x, y, z, Sounds.ENTITY_ENDERMAN_STARE,
-                            SoundCategory.HOSTILE, 1.0f, 1.0f);
-                }
-                continue;
-            }
             if (d < best) {
                 best = d;
                 target = player;
@@ -230,6 +254,7 @@ public class Mob extends Entity {
 
     /** Whether the player's view ray passes close enough to this mob's eyes to anger it. */
     private boolean isLookingAtMe(ServerPlayer player) {
+        if (player == null || player.isSneaking() || !hasLineOfSight(player)) return false;
         double yaw = Math.toRadians(player.getYaw());
         double pitch = Math.toRadians(player.getPitch());
         double cosPitch = Math.cos(pitch);
@@ -271,6 +296,27 @@ public class Mob extends Entity {
         double dy = player.getY() - y;
         double dz = player.getZ() - z;
         return dx * dx + dy * dy + dz * dz;
+    }
+
+    /**
+     * Melee, projectiles, explosions, and Enderman eye contact all need a clear path. Sample the
+     * segment between eye positions so a two-block wall cannot be ignored just because the
+     * horizontal distance is short.
+     */
+    private boolean hasLineOfSight(ServerPlayer player) {
+        if (player == null || player.getWorld() != world) return false;
+        double sx = x, sy = y + 1.6, sz = z;
+        double tx = player.getX(), ty = player.getY() + 1.62, tz = player.getZ();
+        double dx = tx - sx, dy = ty - sy, dz = tz - sz;
+        int steps = (int) Math.ceil(Math.max(Math.max(Math.abs(dx), Math.abs(dy)), Math.abs(dz))
+                / LINE_OF_SIGHT_STEP);
+        if (steps < 2) return true;
+        steps = Math.min(steps, 256);
+        for (int step = 1; step < steps; step++) {
+            double fraction = (double) step / steps;
+            if (isSolid(sx + dx * fraction, sy + dy * fraction, sz + dz * fraction)) return false;
+        }
+        return true;
     }
 
     private void move() {
@@ -507,7 +553,11 @@ public class Mob extends Entity {
     }
 
     private void attack() {
-        if (attackCooldown > 0 || target == null) return;
+        if (attackCooldown > 0 || target == null || !hasLineOfSight(target)) return;
+        // Endermen are neutral until damage or unobstructed eye contact actually provokes them.
+        // A stale target must never let them swing on a player who never angered them.
+        if (type.behavior() == MobType.Behavior.TELEPORT
+                && (!provoked || provoker == null || target != provoker)) return;
         double d = distanceSq(target);
         if (type.behavior() == MobType.Behavior.RANGED || type.behavior() == MobType.Behavior.DRAGON) {
             if (d > 256 || d < 4) return;
@@ -602,7 +652,7 @@ public class Mob extends Entity {
         for (net.vibmc.entity.Entity entity : world.getEntities()) {
             if (!(entity instanceof ServerPlayer)) continue;
             ServerPlayer player = (ServerPlayer) entity;
-            if (!player.isAlive() || player.getWorld() != world) continue;
+            if (!player.isAlive() || player.getWorld() != world || !hasLineOfSight(player)) continue;
             double dx = player.getX() - x, dy = player.getY() - y, dz = player.getZ() - z;
             double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
             if (distance > radius) continue;

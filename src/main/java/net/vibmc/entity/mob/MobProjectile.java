@@ -28,6 +28,7 @@ import java.util.UUID;
  */
 public final class MobProjectile extends Entity {
     private static final double VIEW_RADIUS = 48.0;
+    private static final double COLLISION_STEP = 0.25;
     private static final int MAX_LIFETIME = 100;
 
     private final EntityType projectileType;
@@ -95,13 +96,16 @@ public final class MobProjectile extends Entity {
         double nx = x + velocity.x;
         double ny = y + velocity.y;
         double nz = z + velocity.z;
-        setPosition(nx, ny, nz);
-
-        if (hitsTerrain()) {
+        // Fast arrows can jump over a one-block wall in a single tick. Sweep the whole step so
+        // terrain stops the projectile before it can damage a player on the other side.
+        double[] impactPoint = firstTerrainHit(nx, ny, nz);
+        if (impactPoint != null) {
+            setPosition(impactPoint[0], impactPoint[1], impactPoint[2]);
             impact();
             destroy();
             return;
         }
+        setPosition(nx, ny, nz);
 
         if (target != null && target.isAlive() && target.getWorld() == world) {
             double dx = target.getX() - x;
@@ -133,10 +137,21 @@ public final class MobProjectile extends Entity {
         lastBroadcastZ = z;
     }
 
-    private boolean hitsTerrain() {
-        WrappedBlockState state = world.getBlockAt((int) Math.floor(x), (int) Math.floor(y),
-                (int) Math.floor(z));
-        return Blocks.isSolid(state);
+    /** Returns the first solid point on the way to the next position, or null if the path is clear. */
+    private double[] firstTerrainHit(double toX, double toY, double toZ) {
+        double dx = toX - x, dy = toY - y, dz = toZ - z;
+        int steps = Math.max(1, (int) Math.ceil(Math.max(Math.max(Math.abs(dx), Math.abs(dy)),
+                Math.abs(dz)) / COLLISION_STEP));
+        for (int step = 1; step <= steps; step++) {
+            double fraction = (double) step / steps;
+            double px = x + dx * fraction;
+            double py = y + dy * fraction;
+            double pz = z + dz * fraction;
+            WrappedBlockState state = world.getBlockAt((int) Math.floor(px), (int) Math.floor(py),
+                    (int) Math.floor(pz));
+            if (Blocks.isSolid(state)) return new double[]{px, py, pz};
+        }
+        return null;
     }
 
     private void impact() {

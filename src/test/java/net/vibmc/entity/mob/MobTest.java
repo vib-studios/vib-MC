@@ -430,4 +430,111 @@ class MobTest {
         fleeTicks.setAccessible(true);
         assertEquals(0, fleeTicks.getInt(sheep), "proximity started a panic without damage");
     }
+
+    @Test
+    void solidWallsBlockMeleeAttacks() throws Exception {
+        World world = new World(42L, "mob-los-melee-test");
+        world.setBlockAt(8, 69, 8, Blocks.STONE);
+        world.setBlockAt(8, 70, 9, Blocks.STONE);
+        world.setBlockAt(8, 71, 9, Blocks.STONE);
+        Mob zombie = new Mob(world, MobType.ZOMBIE, 8.5, 70, 8.5);
+        world.addEntity(zombie);
+        ServerPlayer player = new ServerPlayer(world, null, "Tester", UUID.randomUUID());
+        player.setPosition(8.5, 70, 10.0);
+        world.addEntity(player);
+
+        Field target = Mob.class.getDeclaredField("target");
+        target.setAccessible(true);
+        target.set(zombie, player);
+        Method attack = Mob.class.getDeclaredMethod("attack");
+        attack.setAccessible(true);
+
+        float before = player.getHealth();
+        attack.invoke(zombie);
+        assertEquals(before, player.getHealth(), "zombie melee damage passed through a wall");
+
+        world.setBlockAt(8, 70, 9, Blocks.AIR);
+        world.setBlockAt(8, 71, 9, Blocks.AIR);
+        Field attackCooldown = Mob.class.getDeclaredField("attackCooldown");
+        attackCooldown.setAccessible(true);
+        attackCooldown.setInt(zombie, 0);
+        attack.invoke(zombie);
+        assertTrue(player.getHealth() < before, "melee did not work after the wall was removed");
+    }
+
+    @Test
+    void solidWallsBlockExplosionsAndProjectiles() throws Exception {
+        World world = new World(42L, "mob-los-area-test");
+        world.setBlockAt(8, 69, 8, Blocks.STONE);
+        world.setBlockAt(8, 71, 9, Blocks.STONE);
+        Mob creeper = new Mob(world, MobType.CREEPER, 8.5, 70, 8.5);
+        Mob shooter = new Mob(world, MobType.SKELETON, 8.5, 70, 8.5);
+        ServerPlayer player = new ServerPlayer(world, null, "Tester", UUID.randomUUID());
+        player.setPosition(8.5, 70, 10.0);
+        world.addEntity(player);
+
+        Method explode = Mob.class.getDeclaredMethod("explode");
+        explode.setAccessible(true);
+        float before = player.getHealth();
+        explode.invoke(creeper);
+        assertEquals(before, player.getHealth(), "creeper explosion damage passed through a wall");
+
+        MobProjectile projectile = new MobProjectile(world, shooter, player,
+                EntityTypes.ARROW, 4.0f);
+        world.addEntity(projectile);
+        for (int tick = 0; tick < 10; tick++) projectile.tick();
+        assertEquals(before, player.getHealth(), "projectile passed through a wall");
+    }
+
+    @Test
+    void endermenNeverAttackPlayersWhoDidNotProvokeThem() throws Exception {
+        World world = new World(42L, "enderman-neutral-attack-test");
+        world.setBlockAt(8, 69, 8, Blocks.STONE);
+        Mob enderman = new Mob(world, MobType.ENDERMAN, 8.5, 70, 8.5);
+        world.addEntity(enderman);
+        ServerPlayer player = new ServerPlayer(world, null, "Tester", UUID.randomUUID());
+        player.setPosition(8.5, 70, 9.5);
+        world.addEntity(player);
+
+        Field target = Mob.class.getDeclaredField("target");
+        target.setAccessible(true);
+        target.set(enderman, player); // a stale target must not turn into an attack
+        Method attack = Mob.class.getDeclaredMethod("attack");
+        attack.setAccessible(true);
+
+        float before = player.getHealth();
+        attack.invoke(enderman);
+        assertFalse(enderman.isProvoked(), "an unprovoked enderman became angry without a trigger");
+        assertEquals(before, player.getHealth(), "unprovoked enderman hit a player");
+    }
+
+    @Test
+    void endermenForgetTheirProvokerBeforeTargetingSomeoneElse() throws Exception {
+        World world = new World(42L, "enderman-forget-test");
+        Mob enderman = new Mob(world, MobType.ENDERMAN, 8.5, 70, 8.5);
+        ServerPlayer provoker = new ServerPlayer(world, null, "Provoker", UUID.randomUUID());
+        provoker.setPosition(8.5, 70, 18.5);
+        provoker.setRotation(180.0f, 0.0f);
+        world.addEntity(provoker);
+
+        Method updateTarget = Mob.class.getDeclaredMethod("updateTarget");
+        updateTarget.setAccessible(true);
+        updateTarget.invoke(enderman);
+        assertTrue(enderman.isProvoked(), "eye contact did not provoke the enderman");
+        assertSame(provoker, enderman.target(), "enderman did not target the player who looked at it");
+
+        ServerPlayer bystander = new ServerPlayer(world, null, "Bystander", UUID.randomUUID());
+        bystander.setPosition(8.5, 70, 9.5);
+        bystander.setRotation(0.0f, 0.0f);
+        world.addEntity(bystander);
+        provoker.setPosition(8.5, 70, 200.5);
+
+        Field thinkTimer = Mob.class.getDeclaredField("thinkTimer");
+        thinkTimer.setAccessible(true);
+        thinkTimer.setInt(enderman, 0);
+        updateTarget.invoke(enderman);
+
+        assertFalse(enderman.isProvoked(), "enderman stayed angry after its provoker left");
+        assertNull(enderman.target(), "enderman retargeted an unprovoked bystander");
+    }
 }
