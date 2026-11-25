@@ -18,6 +18,7 @@ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEn
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerHurtAnimation;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSoundEffect;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSwingAnimation;
+import net.vibmc.entity.Entity;
 import net.vibmc.entity.ServerPlayer;
 import net.vibmc.server.VibMC;
 
@@ -52,13 +53,21 @@ public final class Effects {
 
     public static void sound(World world, double x, double y, double z, Sound sound,
                              SoundCategory category, float volume, float pitch) {
-        VibMC server = VibMC.getInstance();
-        if (server == null || sound == null) return;
+        if (world == null || sound == null) return;
         Vector3d position = new Vector3d(x, y, z);
-        server.getPlayerManager().broadcastNear(world, x, y, z, 32.0, player ->
-                isSoundSupported(sound, player.getUser().getClientVersion())
-                        ? new WrapperPlayServerSoundEffect(sound, category, position, volume, pitch)
-                        : null);
+        // World membership is authoritative here too. A mob effect must reach the players who
+        // share its world even when the global online-player registry is not populated.
+        for (Entity entity : world.getEntities()) {
+            if (!(entity instanceof ServerPlayer)) continue;
+            ServerPlayer viewer = (ServerPlayer) entity;
+            if (!viewer.isInWorld() || viewer.getWorld() != world || viewer.getUser() == null) continue;
+            double dx = viewer.getX() - x, dy = viewer.getY() - y, dz = viewer.getZ() - z;
+            if (dx * dx + dy * dy + dz * dz > 32.0 * 32.0) continue;
+            ClientVersion version = viewer.getUser().getClientVersion();
+            if (!isSoundSupported(sound, version)) continue;
+            viewer.getUser().sendPacket(new WrapperPlayServerSoundEffect(sound, category, position,
+                    volume, pitch));
+        }
     }
 
     /** A sound only the given player hears, positioned on them. */
@@ -143,10 +152,15 @@ public final class Effects {
      * modern clients need both branches handled per viewer instead of one shared status packet.
      */
     public static void hurtFlash(World world, double x, double y, double z, int entityId, float yaw) {
-        VibMC server = VibMC.getInstance();
-        if (server == null) return;
-        server.getPlayerManager().broadcastNear(world, x, y, z, 48.0, viewer ->
-                hurtPacket(viewer.getUser().getClientVersion(), entityId, yaw));
+        if (world == null) return;
+        for (Entity entity : world.getEntities()) {
+            if (!(entity instanceof ServerPlayer)) continue;
+            ServerPlayer viewer = (ServerPlayer) entity;
+            if (!viewer.isInWorld() || viewer.getWorld() != world || viewer.getUser() == null) continue;
+            double dx = viewer.getX() - x, dy = viewer.getY() - y, dz = viewer.getZ() - z;
+            if (dx * dx + dy * dy + dz * dz > 48.0 * 48.0) continue;
+            viewer.getUser().sendPacket(hurtPacket(viewer.getUser().getClientVersion(), entityId, yaw));
+        }
     }
 
     /** Selects the red hurt flash packet understood by the recipient. */

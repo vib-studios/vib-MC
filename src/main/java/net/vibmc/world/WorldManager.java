@@ -1,5 +1,6 @@
 package net.vibmc.world;
 
+import net.vibmc.entity.mob.MobManager;
 import net.vibmc.server.ServerConfig;
 import net.vibmc.server.VibMC;
 import net.vibmc.server.util.Logger;
@@ -14,6 +15,20 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class WorldManager {
+    /** Counts what a full save actually wrote, so callers can report entity data too. */
+    public static final class SaveResult {
+        private final int chunks;
+        private final int entities;
+
+        private SaveResult(int chunks, int entities) {
+            this.chunks = chunks;
+            this.entities = entities;
+        }
+
+        public int chunks() { return chunks; }
+        public int entities() { return entities; }
+    }
+
     private final Map<String, World> worlds = new ConcurrentHashMap<>();
     private final World mainWorld;
     private final World netherWorld;
@@ -85,8 +100,22 @@ public final class WorldManager {
     public void addWorld(World world) { worlds.put(world.name(), world); }
     public Collection<World> getWorlds() { return Collections.unmodifiableCollection(worlds.values()); }
 
-    public int saveAll() {
-        int written = 0;
+    /** Restores persisted mobs and item drops once the server's MobManager exists. */
+    public int restoreEntities(MobManager mobManager) {
+        int restored = 0;
+        for (World world : worlds.values()) {
+            try {
+                restored += mobManager.restoreEntities(world);
+            } catch (IOException | RuntimeException e) {
+                warn("Could not read entities for '%s': %s", world.name(), e.getMessage());
+            }
+        }
+        return restored;
+    }
+
+    public SaveResult saveAll() {
+        int chunks = 0;
+        int entities = 0;
         for (World world : worlds.values()) {
             try {
                 world.storage().writeLevel(new LevelData(world.seed(), world.getWorldTime(),
@@ -99,9 +128,14 @@ public final class WorldManager {
             } catch (IOException e) {
                 warn("Failed to save containers for '%s': %s", world.name(), e);
             }
-            written += world.chunkManager().saveAll();
+            try {
+                entities += world.storage().writeEntities(world.getEntities());
+            } catch (IOException e) {
+                warn("Failed to save entities for '%s': %s", world.name(), e);
+            }
+            chunks += world.chunkManager().saveAll();
         }
-        return written;
+        return new SaveResult(chunks, entities);
     }
 
     public int getUnsavedChunkCount() {

@@ -50,6 +50,13 @@ public final class ItemEntity extends Entity {
     }
 
     public ItemStack stack() { return stack.copy(); }
+    public UUID owner() { return owner; }
+    public int age() { return age; }
+
+    /** Restores the remaining lifetime of a drop loaded from entity storage. */
+    public void restoreAge(int savedAge) {
+        this.age = Math.max(0, Math.min(MAX_LIFETIME, savedAge));
+    }
 
     /** Called after the item is added to the world so nearby players can see the drop. */
     public static void spawnToViewers(ItemEntity item) {

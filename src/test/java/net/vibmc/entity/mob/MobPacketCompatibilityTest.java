@@ -10,9 +10,15 @@ import com.github.retrooper.packetevents.protocol.player.Equipment;
 import com.github.retrooper.packetevents.protocol.player.EquipmentSlot;
 import com.github.retrooper.packetevents.protocol.player.User;
 import com.github.retrooper.packetevents.protocol.player.UserProfile;
+import com.github.retrooper.packetevents.protocol.sound.SoundCategory;
+import com.github.retrooper.packetevents.protocol.sound.Sounds;
 import com.github.retrooper.packetevents.wrapper.PacketWrapper;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerDestroyEntities;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityEquipment;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityMetadata;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityRelativeMove;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityTeleport;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSoundEffect;
 import io.netty.buffer.ByteBuf;
 import io.netty.channel.embedded.EmbeddedChannel;
 import net.vibmc.entity.ServerPlayer;
@@ -192,6 +198,110 @@ class MobPacketCompatibilityTest {
         assertTrue(user.sent.stream().anyMatch(packet ->
                         packet instanceof com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityHeadLook),
                 "idle head movement was not broadcast");
+        channel.finishAndReleaseAll();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void creeperFuseMetadataSwellsTheClientModel() throws Exception {
+        Method metadata = Mob.class.getDeclaredMethod("metadata", ClientVersion.class);
+        metadata.setAccessible(true);
+        Field fuse = Mob.class.getDeclaredField("explodeFuse");
+        fuse.setAccessible(true);
+
+        assertCreeperState(metadata, fuse, ClientVersion.V_1_12_2, 12, -1, 1);
+        assertCreeperState(metadata, fuse, ClientVersion.V_26_3, 16, -1, 1);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void assertCreeperState(Method metadata, Field fuse, ClientVersion version,
+                                    int index, int idle, int lit) throws Exception {
+        EmbeddedChannel channel = new EmbeddedChannel();
+        RecordingUser user = new RecordingUser(channel, version);
+        World world = new World(1L, "creeper-swell-test");
+        Mob creeper = new Mob(world, MobType.CREEPER, 0, 70, 3);
+
+        assertEquals(idle, creeperState((List<com.github.retrooper.packetevents.protocol.entity.data.EntityData<?>>)
+                metadata.invoke(creeper, version), index));
+        fuse.setInt(creeper, 10);
+        assertEquals(lit, creeperState((List<com.github.retrooper.packetevents.protocol.entity.data.EntityData<?>>)
+                metadata.invoke(creeper, version), index));
+        channel.finishAndReleaseAll();
+    }
+
+    private static int creeperState(
+            List<com.github.retrooper.packetevents.protocol.entity.data.EntityData<?>> metadata, int index) {
+        for (com.github.retrooper.packetevents.protocol.entity.data.EntityData<?> data : metadata) {
+            if (data.getIndex() != index) continue;
+            Object value = data.getValue();
+            if (value instanceof Number) return ((Number) value).intValue();
+        }
+        throw new AssertionError("creeper state metadata was not sent at index " + index);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void primedCreepersHissRepeatedlyForViewers() throws Exception {
+        EmbeddedChannel channel = new EmbeddedChannel();
+        RecordingUser user = new RecordingUser(channel, ClientVersion.V_26_3);
+        World world = new World(1L, "creeper-hiss-test");
+        ServerPlayer viewer = new ServerPlayer(world, user, "Tester", UUID.randomUUID());
+        viewer.setPosition(0, 70, 4);
+        world.addEntity(viewer);
+        Mob creeper = new Mob(world, MobType.CREEPER, 0, 70, 0);
+        Field viewers = Mob.class.getDeclaredField("viewers");
+        viewers.setAccessible(true);
+        ((java.util.Set<UUID>) viewers.get(creeper)).add(viewer.getUuid());
+        Field fuse = Mob.class.getDeclaredField("explodeFuse");
+        fuse.setAccessible(true);
+        fuse.setInt(creeper, 20);
+        Method tickExplosion = Mob.class.getDeclaredMethod("tickExplosion");
+        tickExplosion.setAccessible(true);
+
+        for (int tick = 0; tick < 8; tick++) tickExplosion.invoke(creeper);
+
+        long hisses = user.sent.stream()
+                .filter(packet -> packet instanceof WrapperPlayServerSoundEffect)
+                .map(packet -> (WrapperPlayServerSoundEffect) packet)
+                .filter(packet -> packet.getSound() == Sounds.ENTITY_CREEPER_PRIMED)
+                .count();
+        assertTrue(hisses >= 2, "a lit creeper only hissed " + hisses + " times in 8 ticks");
+        channel.finishAndReleaseAll();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void endermanTeleportMovesTheVisualPositionForPreviousViewers() throws Exception {
+        EmbeddedChannel channel = new EmbeddedChannel();
+        RecordingUser user = new RecordingUser(channel, ClientVersion.V_26_3);
+        World world = new World(1L, "enderman-teleport-test");
+        ServerPlayer viewer = new ServerPlayer(world, user, "Tester", UUID.randomUUID());
+        viewer.setPosition(0, 70, 0);
+        world.addEntity(viewer);
+        Mob enderman = new Mob(world, MobType.ENDERMAN, 0, 70, 2);
+        Field viewers = Mob.class.getDeclaredField("viewers");
+        viewers.setAccessible(true);
+        ((java.util.Set<UUID>) viewers.get(enderman)).add(viewer.getUuid());
+        user.sent.clear();
+
+        Method teleport = Mob.class.getDeclaredMethod("teleportAwayFrom", ServerPlayer.class);
+        teleport.setAccessible(true);
+        teleport.invoke(enderman, viewer);
+
+        WrapperPlayServerEntityTeleport packet = find(user.sent, WrapperPlayServerEntityTeleport.class);
+        assertEquals(enderman.getEntityId(), packet.getEntityId());
+        assertEquals(enderman.getX(), packet.getPosition().getX(), 0.0001,
+                "teleport packet kept the old x");
+        assertEquals(enderman.getY(), packet.getPosition().getY(), 0.0001,
+                "teleport packet kept the old y");
+        assertEquals(enderman.getZ(), packet.getPosition().getZ(), 0.0001,
+                "teleport packet kept the old z");
+        assertTrue(user.sent.stream().noneMatch(packetWrapper ->
+                        packetWrapper instanceof WrapperPlayServerEntityRelativeMove),
+                "a relative move after the teleport would leave a ghost at the old spot");
+        assertFalse(user.sent.stream().anyMatch(packetWrapper ->
+                        packetWrapper instanceof WrapperPlayServerDestroyEntities),
+                "a nearby viewer should keep seeing the teleported enderman");
         channel.finishAndReleaseAll();
     }
 

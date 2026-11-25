@@ -60,7 +60,7 @@ v0.0.6 - Add PacketEvents-based protocol handling, player storage, world persist
 - Chunks load from disk when already saved
 - New chunks are generated only when they do not already exist
 - Incremental saving — unchanged chunks are not rewritten
-- `/save-all` actually saves changed chunks and reports how many were written
+- `/save-all` saves changed chunks, mob/item entity data, and players, and reports what was written
 - Automatic saving through `autosave-interval-ticks`
 - Runtime `/save-on` and `/save-off` control; `/save-all` always forces a save
 - Corrupt/truncated chunk files are detected and regenerated
@@ -177,7 +177,7 @@ Player digging and placement now update authoritative chunks, broadcast block-ch
 
 ## Mobs
 
-Hostile and passive mobs are authoritative server-side entities, spawned naturally around players when `spawn-monsters` and `spawn-animals` are enabled in `server.properties`. They pursue targets, wander, melee or repeatedly fire projectiles, creepers prime a fuse and detonate, Endermen only attack after eye contact or damage, undead burn in daylight, sheep and cows graze grass down to dirt, and the Ender Dragon appears in the End. Mobs respect solid blocks with their full width, step up single-block obstacles, fall under gravity, swing when attacking, flash red when hurt, and glance around while idle; melee and ranged attacks are paced so they do not hit every tick, and hurt animals calm down after a short panic instead of fleeing forever. Ranged mobs kite rather than hugging the player, and skeletons are rendered holding a bow. Kill them for visible item drops that can be picked up by walking over them. `/spawnmob <type> [player]` spawns a specific mob for testing or boss fights (for example `/spawnmob blaze` or `/spawnmob ender_dragon`). Their movement is deliberately simple — there is no full vanilla-style pathfinding yet.
+Hostile and passive mobs are authoritative server-side entities, spawned naturally around players when `spawn-monsters` and `spawn-animals` are enabled in `server.properties`. They pursue targets, wander, melee or repeatedly fire projectiles, creepers visibly swell and hiss while their fuse burns, Endermen teleport cleanly to a new visual position after eye contact or damage, undead burn in daylight, sheep and cows graze grass down to dirt, and the Ender Dragon appears in the End. Passive animals flee on their own when a player comes close, not only after being hit, and then calm down after a short panic. Mobs respect solid blocks with their full width, step up single-block obstacles, fall under gravity, swing when attacking, flash red when hurt, and glance around while idle; melee and ranged attacks are paced so they do not hit every tick. Mobs that nobody has near them despawn, while the Ender Dragon stays with its dimension. Ranged mobs kite rather than hugging the player, and skeletons are rendered holding a bow. Kill them for visible item drops that can be picked up by walking over them. Mobs and dropped items persist through autosave, `/save-all`, and restarts in each world's `entities.dat`. `/spawnmob <type> [player]` spawns a specific mob for testing or boss fights (for example `/spawnmob blaze` or `/spawnmob ender_dragon`). Their movement is deliberately simple — there is no full vanilla-style pathfinding yet.
 
 ## Operators
 

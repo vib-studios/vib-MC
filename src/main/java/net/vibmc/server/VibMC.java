@@ -61,6 +61,7 @@ public final class VibMC {
         this.pluginManager = new PluginManager();
         this.playerManager = new PlayerManager();
         this.mobManager = new net.vibmc.entity.mob.MobManager();
+        this.worldManager.restoreEntities(this.mobManager);
         this.networkServer = new NetworkServer();
         this.operatorManager = new OperatorManager(java.nio.file.Paths.get("ops.json"));
         this.commandManager = new CommandManager();
@@ -164,10 +165,11 @@ public final class VibMC {
                 pluginManager.fireTickEnd();
 
                 if (automaticSaving && autosaveInterval > 0 && tickCounter % autosaveInterval == 0) {
-                    int saved = worldManager.saveAll();
+                    net.vibmc.world.WorldManager.SaveResult saved = worldManager.saveAll();
                     int playersSaved = playerManager.saveAllPlayers();
-                    if (saved > 0 || playersSaved > 0) {
-                        logger.info("Autosaved %d chunk(s) and %d player(s)", saved, playersSaved);
+                    if (saved.chunks() > 0 || saved.entities() > 0 || playersSaved > 0) {
+                        logger.info("Autosaved %d chunk(s), %d entity record(s), and %d player(s)",
+                                saved.chunks(), saved.entities(), playersSaved);
                     }
                 }
                 if (tickCounter % 100 == 0) {
@@ -259,9 +261,9 @@ public final class VibMC {
             pluginsEnabled = false;
         }
         if (automaticSaving) {
-            int saved = worldManager.saveAll();
-            logger.info("Saved %d chunk(s) to %s", saved,
-                    worldManager.getMainWorld().storage().worldDir());
+            net.vibmc.world.WorldManager.SaveResult saved = worldManager.saveAll();
+            logger.info("Saved %d chunk(s) and %d entity record(s) to %s", saved.chunks(),
+                    saved.entities(), worldManager.getMainWorld().storage().worldDir());
         } else {
             logger.warn("Automatic saving is disabled; shutdown did not save pending changes");
         }

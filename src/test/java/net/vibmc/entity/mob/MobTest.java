@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -387,5 +388,49 @@ class MobTest {
         calmTicks.setInt(sheep, 100);
 
         assertNull(passiveThreat.invoke(sheep), "animal kept fleeing after its panic expired");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void mobsDespawnWhenNoPlayerRemainsNearEvenWithStaleViewers() throws Exception {
+        World world = new World(42L, "mob-despawn-test");
+        MobManager manager = new MobManager();
+        Mob zombie = manager.spawn(world, MobType.ZOMBIE, 200.5, 70, 200.5);
+
+        Field viewers = Mob.class.getDeclaredField("viewers");
+        viewers.setAccessible(true);
+        ((Set<UUID>) viewers.get(zombie)).add(UUID.randomUUID()); // player already left
+        Field despawnTicks = Mob.class.getDeclaredField("despawnTicks");
+        despawnTicks.setAccessible(true);
+        despawnTicks.setInt(zombie, 401);
+        Method updateVisibility = Mob.class.getDeclaredMethod("updateVisibility");
+        updateVisibility.setAccessible(true);
+        updateVisibility.invoke(zombie);
+
+        assertFalse(zombie.isAlive(), "a stale viewer kept an unseen mob alive forever");
+        assertFalse(world.getEntities().contains(zombie), "despawned mob stayed in the world");
+        manager.tick();
+        assertEquals(0, manager.size(), "despawned mob stayed in the manager");
+    }
+
+    @Test
+    void unhurtPassiveAnimalsFleePlayersThatComeClose() throws Exception {
+        World world = new World(42L, "passive-proximity-flee-test");
+        world.setBlockAt(8, 69, 8, Blocks.STONE);
+        Mob sheep = new Mob(world, MobType.SHEEP, 8.5, 70, 8.5);
+        ServerPlayer player = new ServerPlayer(world, null, "Tester", UUID.randomUUID());
+        player.setPosition(13.5, 70, 8.5);
+        world.addEntity(player);
+
+        Method passiveThreat = Mob.class.getDeclaredMethod("passiveThreat");
+        passiveThreat.setAccessible(true);
+        assertSame(player, passiveThreat.invoke(sheep), "an unhurt animal ignored a nearby player");
+
+        double before = sheep.getX();
+        Method move = Mob.class.getDeclaredMethod("move");
+        move.setAccessible(true);
+        move.invoke(sheep);
+
+        assertTrue(sheep.getX() < before, "the animal did not run away without being hit");
     }
 }

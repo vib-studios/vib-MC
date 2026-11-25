@@ -3,6 +3,7 @@ package net.vibmc.command.commands;
 import net.vibmc.command.Command;
 import net.vibmc.command.CommandSender;
 import net.vibmc.server.VibMC;
+import net.vibmc.world.WorldManager;
 
 public class SaveAllCommand extends Command {
     public SaveAllCommand() {
@@ -11,13 +12,10 @@ public class SaveAllCommand extends Command {
 
     @Override
     public boolean execute(CommandSender sender, String[] args) {
-        int saved = VibMC.getInstance().getWorldManager().saveAll();
+        WorldManager.SaveResult saved = VibMC.getInstance().getWorldManager().saveAll();
         int players = VibMC.getInstance().getPlayerManager().saveAllPlayers();
-        if (saved == 0) {
-            sender.sendMessage("{\"text\":\"§aSaved " + players + " player(s); no chunks had changed.\"}");
-        } else {
-            sender.sendMessage("{\"text\":\"§aSaved " + saved + " chunk(s) and " + players + " player(s).\"}");
-        }
+        sender.sendMessage("{\"text\":\"§aSaved " + saved.chunks() + " chunk(s), "
+                + saved.entities() + " entity/ies, and " + players + " player(s).\"}");
         return true;
     }
 }

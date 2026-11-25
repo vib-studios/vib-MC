@@ -1,6 +1,7 @@
 package net.vibmc.entity.mob;
 
 import com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState;
+import net.vibmc.entity.Entity;
 import net.vibmc.entity.ServerPlayer;
 import net.vibmc.inventory.Weapons;
 import net.vibmc.player.GameMode;
@@ -9,6 +10,7 @@ import net.vibmc.world.Blocks;
 import net.vibmc.world.World;
 import net.vibmc.world.WorldEnvironment;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -48,6 +50,27 @@ public final class MobManager {
     /** Spawns a mob in the first air block above the highest solid block at the given column. */
     public Mob spawnAtSurface(World world, MobType type, int x, int z) {
         return spawn(world, type, x + 0.5, world.findSafeSpawnY(x, z), z + 0.5);
+    }
+
+    /**
+     * Restores the mobs and item drops recorded in a world's {@code entities.dat}. Entities get
+     * fresh runtime ids while keeping their saved type, position, health, and lifetime.
+     */
+    public int restoreEntities(World world) throws IOException {
+        if (world == null) return 0;
+        int restored = 0;
+        for (Entity entity : world.storage().readEntities(world)) {
+            world.addEntity(entity);
+            if (entity instanceof Mob) {
+                Mob mob = (Mob) entity;
+                mobs.put(mob.getEntityId(), mob);
+                if (mob.type() == MobType.ENDER_DRAGON) dragonSpawned = true;
+            } else if (entity instanceof ItemEntity) {
+                ItemEntity.spawnToViewers((ItemEntity) entity);
+            }
+            restored++;
+        }
+        return restored;
     }
 
     /** Handles a player attacking an entity id. Returns true when a mob was actually hit. */
@@ -94,10 +117,8 @@ public final class MobManager {
     }
 
     private boolean hasPlayerIn(World world) {
-        VibMC server = VibMC.getInstance();
-        if (server == null) return false;
-        for (ServerPlayer player : server.getPlayerManager().getOnlinePlayers()) {
-            if (player.isInWorld() && player.getWorld() == world) return true;
+        for (Entity entity : world.getEntities()) {
+            if (entity instanceof ServerPlayer && entity.getWorld() == world) return true;
         }
         return false;
     }
@@ -110,8 +131,10 @@ public final class MobManager {
         if (!monsters && !animals) return;
 
         List<ServerPlayer> players = new ArrayList<>();
-        for (ServerPlayer player : server.getPlayerManager().getOnlinePlayers()) {
-            if (player.isInWorld() && player.getWorld() == world) players.add(player);
+        for (Entity entity : world.getEntities()) {
+            if (entity instanceof ServerPlayer && entity.getWorld() == world) {
+                players.add((ServerPlayer) entity);
+            }
         }
         if (players.isEmpty()) return;
 

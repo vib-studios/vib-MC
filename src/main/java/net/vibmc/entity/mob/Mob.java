@@ -55,7 +55,8 @@ public class Mob extends Entity {
     private static final Random RANDOM = new Random();
     private static final double VIEW_RADIUS = 48.0;
     private static final double VIEW_RADIUS_SQ = VIEW_RADIUS * VIEW_RADIUS;
-    private static final int DESPAWN_DISTANCE_SQ = 96 * 96;
+    private static final int DESPAWN_DISTANCE_SQ = 80 * 80;
+    private static final int DESPAWN_TICKS = 400;
     private static final double MOB_RADIUS = 0.3;
     private static final double FLYING_RADIUS = 0.45;
     private static final double MOB_HEIGHT = 1.8;
@@ -63,11 +64,11 @@ public class Mob extends Entity {
     private static final double PASSIVE_FLEE_SPEED = 1.4;
     private static final int PASSIVE_FLEE_TICKS = 80;
     private static final int PASSIVE_CALM_TICKS = 100;
-    private static final double PASSIVE_NOTICE_RANGE_SQ = 6.0 * 6.0;
+    private static final double PASSIVE_NOTICE_RANGE_SQ = 8.0 * 8.0;
 
     private final MobType type;
     private final Set<UUID> viewers = new HashSet<>();
-    private final double homeX, homeY, homeZ;
+    private double homeX, homeY, homeZ;
 
     private ServerPlayer target;
     private ServerPlayer killer;
@@ -78,6 +79,7 @@ public class Mob extends Entity {
     private int attackCooldown;
     private int ambientTimer;
     private int explodeFuse = -1;
+    private int hissTimer;
     private int teleportCooldown;
     private int despawnTicks;
     private int fireTicks;
@@ -179,6 +181,7 @@ public class Mob extends Entity {
         updateTarget();
         if (explodeFuse > 0) {
             tickExplosion();
+            if (!alive) return;
         } else {
             move();
             updateIdleLook();
@@ -187,6 +190,7 @@ public class Mob extends Entity {
         tickGraze();
         tickGravity();
         updateVisibility();
+        if (!alive) return;
         broadcastMovement();
     }
 
@@ -201,12 +205,9 @@ public class Mob extends Entity {
         target = null;
         // Passive animals do not hunt players; they only flee from a threat.
         if (type.behavior() == MobType.Behavior.PASSIVE) return;
-        VibMC server = VibMC.getInstance();
-        if (server == null) return;
 
         double best = followRangeSq();
-        for (ServerPlayer player : server.getPlayerManager().getOnlinePlayers()) {
-            if (!player.isAlive() || !player.isInWorld() || player.getWorld() != world) continue;
+        for (ServerPlayer player : playersInWorld()) {
             if (player.getGameModeEnum() == net.vibmc.player.GameMode.SPECTATOR
                     || player.getGameModeEnum() == net.vibmc.player.GameMode.CREATIVE) continue;
             double d = distanceSq(player);
@@ -249,6 +250,21 @@ public class Mob extends Entity {
     private double followRangeSq() {
         double range = type.followRange();
         return range * range;
+    }
+
+    /**
+     * Players, unlike the global online registry, are authoritative members of a world. Using
+     * the world list also drops stale viewers when a player quits or changes dimension.
+     */
+    private List<ServerPlayer> playersInWorld() {
+        List<ServerPlayer> players = new ArrayList<>();
+        if (world == null) return players;
+        for (net.vibmc.entity.Entity entity : world.getEntities()) {
+            if (!(entity instanceof ServerPlayer)) continue;
+            ServerPlayer player = (ServerPlayer) entity;
+            if (player.isAlive() && player.isInWorld() && player.getWorld() == world) players.add(player);
+        }
+        return players;
     }
 
     private double distanceSq(ServerPlayer player) {
@@ -342,18 +358,19 @@ public class Mob extends Entity {
         if (calmTicks > 0) calmTicks--;
     }
 
+    /**
+     * Animals notice a nearby player on their own. The panic timer keeps them running for a
+     * short while even after that player steps back out of notice range.
+     */
     private ServerPlayer passiveThreat() {
         if (calmTicks > 0) return null;
         if (fleeTicks > 0 && fleeTarget != null && fleeTarget.isAlive()
                 && fleeTarget.getWorld() == world) {
             return fleeTarget;
         }
-        VibMC server = VibMC.getInstance();
-        if (server == null) return null;
         ServerPlayer nearest = null;
         double best = PASSIVE_NOTICE_RANGE_SQ;
-        for (ServerPlayer player : server.getPlayerManager().getOnlinePlayers()) {
-            if (!player.isAlive() || !player.isInWorld() || player.getWorld() != world) continue;
+        for (ServerPlayer player : playersInWorld()) {
             if (player.getGameModeEnum() == net.vibmc.player.GameMode.SPECTATOR
                     || player.getGameModeEnum() == net.vibmc.player.GameMode.CREATIVE) continue;
             double d = distanceSq(player);
@@ -361,6 +378,11 @@ public class Mob extends Entity {
                 best = d;
                 nearest = player;
             }
+        }
+        if (nearest != null) {
+            fleeTarget = nearest;
+            fleeTicks = PASSIVE_FLEE_TICKS;
+            calmTicks = 0;
         }
         return nearest;
     }
@@ -516,6 +538,10 @@ public class Mob extends Entity {
         if (type.behavior() == MobType.Behavior.EXPLOSIVE) {
             if (explodeFuse < 0) {
                 explodeFuse = 30;
+                hissTimer = 0;
+                // The fuse state is what actually expands the creeper model on the client;
+                // without this metadata the client only sees the sound and never swells.
+                broadcastMetadata();
                 Effects.sound(world, x, y, z, Sounds.ENTITY_CREEPER_PRIMED, SoundCategory.HOSTILE, 1.0f, 1.0f);
             }
             return;
@@ -579,7 +605,7 @@ public class Mob extends Entity {
             die();
             return;
         }
-        if (RANDOM.nextInt(4) == 0) {
+        if (++hissTimer % 4 == 0) {
             Effects.sound(world, x, y, z,
                     com.github.retrooper.packetevents.protocol.sound.Sounds.ENTITY_CREEPER_PRIMED,
                     SoundCategory.HOSTILE, 0.5f, 1.0f);
@@ -607,6 +633,13 @@ public class Mob extends Entity {
 
     private void teleportAwayFrom(ServerPlayer attacker) {
         teleportCooldown = 40;
+        // Capture the audience before moving. Broadcasting by the *new* position would skip
+        // players who watched the old spot, leaving the enderman visually stuck there.
+        List<ServerPlayer> previousViewers = new ArrayList<>();
+        for (ServerPlayer player : playersInWorld()) {
+            if (viewers.contains(player.getUuid()) && player.getUser() != null) previousViewers.add(player);
+        }
+
         double angle = RANDOM.nextDouble() * Math.PI * 2;
         double distance = 4 + RANDOM.nextDouble() * 8;
         double nx = x + Math.cos(angle) * distance;
@@ -614,8 +647,25 @@ public class Mob extends Entity {
         int ny = world.findSafeSpawnY((int) Math.floor(nx), (int) Math.floor(nz));
         setPositionAndRotation(nx, ny, nz, (float) (RANDOM.nextDouble() * 360.0), 0.0f);
         this.headYaw = this.yaw;
-        broadcastNear(viewer -> new WrapperPlayServerEntityTeleport(entityId,
-                new Vector3d(x, y, z), yaw, pitch, onGround));
+
+        WrapperPlayServerEntityTeleport teleport = new WrapperPlayServerEntityTeleport(entityId,
+                new Vector3d(x, y, z), yaw, pitch, onGround);
+        for (ServerPlayer viewer : previousViewers) {
+            viewer.getUser().sendPacket(teleport);
+            if (distanceSq(viewer) > VIEW_RADIUS_SQ) {
+                viewer.getUser().sendPacket(new WrapperPlayServerDestroyEntities(entityId));
+                viewers.remove(viewer.getUuid());
+            }
+        }
+        // Players around the destination may never have seen the old position; spawn it for
+        // them instead of sending a teleport for an entity they do not know about.
+        for (ServerPlayer player : playersInWorld()) {
+            if (viewers.contains(player.getUuid()) || player.getUser() == null) continue;
+            if (distanceSq(player) > VIEW_RADIUS_SQ) continue;
+            spawnTo(player);
+            viewers.add(player.getUuid());
+        }
+
         lastBroadcastX = x;
         lastBroadcastY = y;
         lastBroadcastZ = z;
@@ -638,39 +688,41 @@ public class Mob extends Entity {
     // -- Visibility and packets ----------------------------------------------------------
 
     private void updateVisibility() {
-        VibMC server = VibMC.getInstance();
-        if (server == null) return;
-        for (ServerPlayer player : server.getPlayerManager().getOnlinePlayers()) {
-            boolean shouldSee = player.isInWorld() && player.getWorld() == world
-                    && distanceSq(player) <= VIEW_RADIUS_SQ;
-            if (shouldSee && !viewers.contains(player.getUuid())) {
+        List<ServerPlayer> players = playersInWorld();
+        Set<UUID> present = new HashSet<>();
+        for (ServerPlayer player : players) {
+            present.add(player.getUuid());
+            boolean shouldSee = distanceSq(player) <= VIEW_RADIUS_SQ;
+            if (shouldSee && !viewers.contains(player.getUuid()) && player.getUser() != null) {
                 spawnTo(player);
                 viewers.add(player.getUuid());
             } else if (!shouldSee && viewers.contains(player.getUuid())) {
-                player.getUser().sendPacket(new WrapperPlayServerDestroyEntities(entityId));
+                if (player.getUser() != null) {
+                    player.getUser().sendPacket(new WrapperPlayServerDestroyEntities(entityId));
+                }
                 viewers.remove(player.getUuid());
             }
         }
-        // Despawn ordinary mobs nobody has seen for a while once all players are far away.
-        // The Ender Dragon is persistent: it belongs to the dimension, not to one player.
-        if (target == null && viewers.isEmpty() && type != MobType.ENDER_DRAGON) {
+        // A viewer whose player has quit or changed dimension is not in the world list any more.
+        // Leaving those UUIDs behind is what used to keep mobs alive forever.
+        viewers.removeIf(uuid -> !present.contains(uuid));
+
+        // Ordinary mobs expire once no player remains nearby, even if a stale viewer or a lost
+        // target kept them "interesting" before. The Ender Dragon belongs to the dimension.
+        boolean busy = explodeFuse >= 0 || fleeTicks > 0
+                || (target != null && target.isAlive() && target.getWorld() == world);
+        if (!busy && type != MobType.ENDER_DRAGON
+                && distanceToNearestPlayerSq() > DESPAWN_DISTANCE_SQ) {
             despawnTicks++;
-            if (despawnTicks > 400 && distanceToNearestPlayerSq() > DESPAWN_DISTANCE_SQ) {
-                despawn();
-            }
+            if (despawnTicks > DESPAWN_TICKS) despawn();
         } else {
             despawnTicks = 0;
         }
     }
 
     private double distanceToNearestPlayerSq() {
-        VibMC server = VibMC.getInstance();
-        if (server == null) return Double.MAX_VALUE;
         double nearest = Double.MAX_VALUE;
-        for (ServerPlayer player : server.getPlayerManager().getOnlinePlayers()) {
-            if (!player.isInWorld() || player.getWorld() != world) continue;
-            nearest = Math.min(nearest, distanceSq(player));
-        }
+        for (ServerPlayer player : playersInWorld()) nearest = Math.min(nearest, distanceSq(player));
         return nearest;
     }
 
@@ -711,10 +763,8 @@ public class Mob extends Entity {
     }
 
     private void destroyForAllViewers() {
-        VibMC server = VibMC.getInstance();
-        if (server == null) return;
-        for (ServerPlayer player : server.getPlayerManager().getOnlinePlayers()) {
-            if (viewers.contains(player.getUuid())) {
+        for (ServerPlayer player : playersInWorld()) {
+            if (viewers.contains(player.getUuid()) && player.getUser() != null) {
                 player.getUser().sendPacket(new WrapperPlayServerDestroyEntities(entityId));
             }
         }
@@ -781,7 +831,24 @@ public class Mob extends Entity {
             }
         }
         data.addAll(healthMetadata(version));
+        if (type == MobType.CREEPER) {
+            // State: -1 idle, 1 fuse. The client uses this to inflate the model and hiss.
+            int state = explodeFuse >= 0 ? 1 : -1;
+            if (version.isOlderThan(ClientVersion.V_1_9)) {
+                data.add(new EntityData<>(16, EntityDataTypes.BYTE, (byte) state));
+            } else {
+                data.add(new EntityData<>(creeperStateIndex(version), EntityDataTypes.INT, state));
+            }
+        }
         return data;
+    }
+
+    /**
+     * Creeper fields moved from index 12 to 16 when 1.13 reorganised entity metadata. The
+     * legacy 1.9-1.12 layout uses a VarInt at index 12, not the modern index 16.
+     */
+    private static int creeperStateIndex(ClientVersion version) {
+        return version.isOlderThan(ClientVersion.V_1_13) ? 12 : 16;
     }
 
     private List<EntityData<?>> healthMetadata(ClientVersion version) {
@@ -851,6 +918,33 @@ public class Mob extends Entity {
         }
     }
 
+    /** Applies persistent fields to a mob restored from an entity snapshot. */
+    public void restoreState(float savedHealth, boolean savedOnGround, boolean savedOnFire,
+                             int savedFuse, double savedHomeX, double savedHomeY,
+                             double savedHomeZ, boolean savedProvoked) {
+        setHealth(savedHealth);
+        onGround = savedOnGround;
+        onFire = savedOnFire;
+        explodeFuse = savedFuse > 0 ? savedFuse : -1;
+        hissTimer = 0;
+        homeX = savedHomeX;
+        homeY = savedHomeY;
+        homeZ = savedHomeZ;
+        provoked = savedProvoked;
+        headYaw = yaw;
+        lastBroadcastX = x;
+        lastBroadcastY = y;
+        lastBroadcastZ = z;
+        lastBroadcastYaw = yaw;
+        lastBroadcastPitch = pitch;
+        lastBroadcastHeadYaw = headYaw;
+    }
+
+    public int fuseTicks() { return explodeFuse; }
+    public double homeX() { return homeX; }
+    public double homeY() { return homeY; }
+    public double homeZ() { return homeZ; }
+    public boolean isProvoked() { return provoked; }
     public boolean isOnFire() { return onFire; }
     public ServerPlayer target() { return target; }
 }

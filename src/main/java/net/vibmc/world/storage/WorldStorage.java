@@ -1,5 +1,12 @@
 package net.vibmc.world.storage;
 
+import com.github.retrooper.packetevents.protocol.item.ItemStack;
+import net.vibmc.entity.Entity;
+import net.vibmc.entity.mob.ItemEntity;
+import net.vibmc.entity.mob.Mob;
+import net.vibmc.entity.mob.MobType;
+import net.vibmc.world.World;
+
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
@@ -12,6 +19,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.UUID;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
@@ -21,6 +32,8 @@ import java.util.zip.GZIPOutputStream;
  * <pre>
  * &lt;level-name&gt;/
  *   level.dat              seed, elapsed time, time of day, weather
+ *   containers.dat         chest and furnace contents
+ *   entities.dat           mobs and dropped items
  *   region/
  *     r.&lt;x&gt;.&lt;z&gt;.chunk     gzipped block data for one chunk
  * </pre>
@@ -34,9 +47,17 @@ public class WorldStorage {
     private static final int LEVEL_MAGIC = 0x56424C56;  // "VBLV"
     private static final int CONTAINER_MAGIC = 0x56424354;  // "VBCT"
     private static final int CONTAINER_VERSION = 1;
+    private static final int ENTITY_MAGIC = 0x5642454E;  // "VBEN"
+    private static final int ENTITY_VERSION = 1;
+    private static final byte MOB_ENTITY = 1;
+    private static final byte ITEM_ENTITY = 2;
     /** Guards against a corrupt file claiming an absurd number of containers. */
     private static final int MAX_CONTAINERS = 1 << 16;
     private static final int MAX_CONTAINER_SLOTS = 256;
+    private static final int MAX_ENTITIES = 1 << 16;
+    private static final int MAX_MOB_TYPE_BYTES = 64;
+    private static final int MAX_ITEM_AGE = 6000;
+    private static final int MAX_FUSE_TICKS = 30;
     private static final int CHUNK_MAGIC = 0x5642434B;  // "VBCK"
     private static final int FORMAT_VERSION = 2;
 
@@ -223,6 +244,145 @@ public class WorldStorage {
                 if (e.getMessage() != null && e.getMessage().contains("trailing")) throw e;
             }
         }
+    }
+
+    /**
+     * Mobs and dropped items, keyed by no block position: their authoritative position is in the
+     * snapshot itself. Players, projectiles, and dead entities are deliberately not saved here.
+     */
+    public int writeEntities(Collection<Entity> entities) throws IOException {
+        prepare();
+        List<Entity> saved = new ArrayList<>();
+        if (entities != null) {
+            for (Entity entity : entities) {
+                if (entity != null && entity.isAlive()
+                        && (entity instanceof Mob || entity instanceof ItemEntity)) saved.add(entity);
+            }
+        }
+        Path target = worldDir.resolve("entities.dat");
+        if (saved.isEmpty()) {
+            Files.deleteIfExists(target);
+            return 0;
+        }
+        Path temporary = worldDir.resolve("entities.dat.tmp");
+        try {
+            try (DataOutputStream output = new DataOutputStream(new BufferedOutputStream(
+                    new GZIPOutputStream(Files.newOutputStream(temporary))))) {
+                output.writeInt(ENTITY_MAGIC);
+                output.writeInt(ENTITY_VERSION);
+                output.writeInt(saved.size());
+                for (Entity entity : saved) {
+                    writePositionRotation(output, entity);
+                    if (entity instanceof Mob) {
+                        Mob mob = (Mob) entity;
+                        output.writeByte(MOB_ENTITY);
+                        writeBoundedString(output, mob.type().name(), MAX_MOB_TYPE_BYTES, "mob type");
+                        output.writeFloat(mob.getHealth());
+                        output.writeBoolean(mob.isOnGround());
+                        output.writeBoolean(mob.isOnFire());
+                        output.writeInt(mob.fuseTicks());
+                        output.writeDouble(mob.homeX());
+                        output.writeDouble(mob.homeY());
+                        output.writeDouble(mob.homeZ());
+                        output.writeBoolean(mob.isProvoked());
+                    } else {
+                        ItemEntity item = (ItemEntity) entity;
+                        output.writeByte(ITEM_ENTITY);
+                        net.vibmc.inventory.ItemCodec.writeItem(output, item.stack());
+                        output.writeBoolean(item.owner() != null);
+                        if (item.owner() != null) writeUuid(output, item.owner());
+                        output.writeInt(item.age());
+                    }
+                }
+            }
+            move(temporary, target);
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+        return saved.size();
+    }
+
+    /** Rebuilds saved entities against a world. The caller registers them with the mob manager. */
+    public List<Entity> readEntities(World world) throws IOException {
+        Path source = worldDir.resolve("entities.dat");
+        if (!Files.isRegularFile(source)) return new ArrayList<>();
+        try (DataInputStream input = new DataInputStream(new BufferedInputStream(
+                new GZIPInputStream(Files.newInputStream(source))))) {
+            if (input.readInt() != ENTITY_MAGIC) throw new IOException("invalid entity magic");
+            int version = input.readInt();
+            if (version != ENTITY_VERSION) throw new IOException("unsupported entity version " + version);
+            int count = readCount(input, MAX_ENTITIES, "entity");
+            List<Entity> restored = new ArrayList<>(count);
+            for (int index = 0; index < count; index++) {
+                double x = readFiniteDouble(input, "entity x");
+                double y = readFiniteDouble(input, "entity y");
+                double z = readFiniteDouble(input, "entity z");
+                float yaw = readFiniteFloat(input, "entity yaw");
+                float pitch = readFiniteFloat(input, "entity pitch");
+                byte kind = input.readByte();
+                if (kind == MOB_ENTITY) {
+                    String typeName = readBoundedString(input, MAX_MOB_TYPE_BYTES, "mob type");
+                    MobType type = MobType.byName(typeName);
+                    if (type == null) throw new IOException("unknown mob type " + typeName);
+                    float health = readFiniteFloat(input, "mob health");
+                    boolean onGround = input.readBoolean();
+                    boolean onFire = input.readBoolean();
+                    int fuse = input.readInt();
+                    if (fuse < -1 || fuse > MAX_FUSE_TICKS) {
+                        throw new IOException("invalid creeper fuse " + fuse);
+                    }
+                    double homeX = readFiniteDouble(input, "mob home x");
+                    double homeY = readFiniteDouble(input, "mob home y");
+                    double homeZ = readFiniteDouble(input, "mob home z");
+                    boolean provoked = input.readBoolean();
+                    Mob mob = new Mob(world, type, x, y, z);
+                    mob.setRotation(yaw, pitch);
+                    mob.restoreState(health, onGround, onFire, fuse, homeX, homeY, homeZ, provoked);
+                    restored.add(mob);
+                } else if (kind == ITEM_ENTITY) {
+                    ItemStack stack = net.vibmc.inventory.ItemCodec.readItem(input);
+                    UUID owner = input.readBoolean() ? readUuid(input) : null;
+                    int age = readCount(input, MAX_ITEM_AGE, "item age");
+                    ItemEntity item = new ItemEntity(world, stack, x, y, z, owner);
+                    item.restoreAge(age);
+                    restored.add(item);
+                } else {
+                    throw new IOException("unknown entity kind " + kind);
+                }
+            }
+            return restored;
+        }
+    }
+
+    private static void writePositionRotation(DataOutputStream output, Entity entity) throws IOException {
+        output.writeDouble(entity.getX());
+        output.writeDouble(entity.getY());
+        output.writeDouble(entity.getZ());
+        output.writeFloat(entity.getYaw());
+        output.writeFloat(entity.getPitch());
+    }
+
+    private static void writeUuid(DataOutputStream output, UUID uuid) throws IOException {
+        output.writeLong(uuid.getMostSignificantBits());
+        output.writeLong(uuid.getLeastSignificantBits());
+    }
+
+    private static UUID readUuid(DataInputStream input) throws IOException {
+        return new UUID(input.readLong(), input.readLong());
+    }
+
+    private static double readFiniteDouble(DataInputStream input, String label) throws IOException {
+        double value = input.readDouble();
+        if (!Double.isFinite(value) || Math.abs(value) > 30_000_000) {
+            throw new IOException("invalid " + label + " " + value);
+        }
+        return value;
+    }
+
+    private static float readFiniteFloat(DataInputStream input, String label) throws IOException {
+        float value = input.readFloat();
+        if (!Float.isFinite(value)) throw new IOException("invalid " + label + " " + value);
+        return value;
     }
 
     private static void writeSlots(DataOutputStream output,
