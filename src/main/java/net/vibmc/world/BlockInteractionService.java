@@ -428,7 +428,7 @@ public final class BlockInteractionService {
         if (Blocks.isTnt(clicked)) {
             if (Blocks.isPrimedTnt(clicked)) return;
             if (world.setBlockAndUpdate(x, y, z, Blocks.primedTnt())) {
-                world.blockUpdates().schedule(x, y, z, 80);
+                world.blockUpdates().reschedule(x, y, z, 80);
                 Effects.sound(world, x + 0.5, y + 0.5, z + 0.5,
                         Sounds.ITEM_FLINTANDSTEEL_USE, SoundCategory.PLAYER, 1.0f, 1.0f);
                 Effects.sound(world, x + 0.5, y + 0.5, z + 0.5,

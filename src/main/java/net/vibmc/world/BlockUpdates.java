@@ -51,6 +51,21 @@ public final class BlockUpdates {
         pending.add(new long[]{packed, tick + Math.max(1, delay)});
     }
 
+    /**
+     * Replaces any already-queued update at this position. A block change schedules its own
+     * immediate neighbour pass, which would otherwise suppress a delayed fuse and detonate TNT
+     * on the next tick.
+     */
+    public void reschedule(int x, int y, int z, int delay) {
+        if (y < 0 || y >= 256) return;
+        long packed = pack(x, y, z);
+        queued.remove(packed);
+        for (java.util.Iterator<long[]> it = pending.iterator(); it.hasNext(); ) {
+            if (it.next()[0] == packed) it.remove();
+        }
+        schedule(x, y, z, delay);
+    }
+
     /** Queues the changed block and everything touching it. */
     public void scheduleNeighbours(int x, int y, int z) {
         schedule(x, y, z, 1);
@@ -107,8 +122,12 @@ public final class BlockUpdates {
                     if (state == null || Blocks.isAir(state) || Blocks.isFluid(state)
                             || Blocks.isBedrock(state) || Blocks.isEndPortal(state)
                             || Blocks.isNetherPortal(state)) continue;
-                    if (Blocks.isPrimedTnt(state)) {
-                        schedule(bx, by, bz, 10);
+                    if (Blocks.isTnt(state)) {
+                        // Explosions prime nearby TNT rather than knocking it loose as an item.
+                        if (!Blocks.isPrimedTnt(state)) {
+                            world.setBlockAndUpdate(bx, by, bz, Blocks.primedTnt());
+                        }
+                        reschedule(bx, by, bz, 10);
                         continue;
                     }
                     BlockDrops.spawnDrop(world, bx, by, bz, state, null, null);

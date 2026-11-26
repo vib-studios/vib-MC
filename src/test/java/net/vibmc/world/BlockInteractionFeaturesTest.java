@@ -109,10 +109,37 @@ class BlockInteractionFeaturesTest {
         hold(player, ItemTypes.FLINT_AND_STEEL, 1);
 
         BlockInteractionService.place(player, 0, 90, 0, 1);
-        for (int tick = 0; tick <= 80; tick++) world.tick(tick);
+        for (int tick = 0; tick <= 40; tick++) world.tick(tick);
+        assertTrue(Blocks.isPrimedTnt(world.getBlockAt(0, 90, 0)),
+                "a freshly lit TNT block must keep burning for its full fuse");
+        for (int tick = 41; tick <= 80; tick++) world.tick(tick);
 
         assertTrue(Blocks.isAir(world.getBlockAt(0, 90, 0)));
         assertTrue(Blocks.isAir(world.getBlockAt(1, 90, 0)));
+    }
+
+    @Test
+    void explosionPrimesNearbyTntInsteadOfDroppingIt() {
+        World world = world("tnt-chain");
+        world.setBlockAt(0, 90, 0, Blocks.TNT);
+        world.setBlockAt(2, 90, 0, Blocks.TNT);
+        ServerPlayer player = player(world);
+        hold(player, ItemTypes.FLINT_AND_STEEL, 1);
+
+        BlockInteractionService.place(player, 0, 90, 0, 1);
+        for (int tick = 0; tick <= 80; tick++) world.tick(tick);
+
+        assertTrue(Blocks.isAir(world.getBlockAt(0, 90, 0)));
+        assertTrue(Blocks.isPrimedTnt(world.getBlockAt(2, 90, 0)),
+                "an explosion must prime nearby TNT, not knock it loose as an item");
+        for (net.vibmc.entity.Entity entity : world.getEntities()) {
+            if (entity instanceof ItemEntity) {
+                assertNotEquals(ItemTypes.TNT, ((ItemEntity) entity).stack().getType());
+            }
+        }
+
+        for (int tick = 81; tick <= 95; tick++) world.tick(tick);
+        assertTrue(Blocks.isAir(world.getBlockAt(2, 90, 0)));
     }
 
     @Test
