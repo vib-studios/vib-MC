@@ -3,6 +3,7 @@ package net.vibmc.world;
 import com.github.retrooper.packetevents.protocol.item.ItemStack;
 import com.github.retrooper.packetevents.protocol.item.type.ItemTypes;
 import com.github.retrooper.packetevents.protocol.player.ClientVersion;
+import com.github.retrooper.packetevents.protocol.player.InteractionHand;
 import net.vibmc.entity.DamageSource;
 import net.vibmc.entity.ServerPlayer;
 import net.vibmc.inventory.Armor;
@@ -205,5 +206,45 @@ class SurvivalMechanicsTest {
         player.setInvulnerable(true);
         assertFalse(player.hurt(10.0f, DamageSource.LAVA), "an invulnerable player is not hurt");
         assertEquals(20.0f, player.getHealth(), 0.001f);
+    }
+
+    @Test
+    void foodCanBeEatenFromTheOffhand() {
+        ServerPlayer player = player();
+        player.setFoodLevel(10);
+        player.setFoodSaturation(0.0f);
+        player.setOffhandItem(stack(ItemTypes.COOKED_BEEF));
+
+        BlockInteractionService.useItem(player, InteractionHand.OFF_HAND);
+
+        assertEquals(18, player.getFoodLevel(), "cooked beef restores eight hunger points");
+        assertTrue(player.getOffhandItem().isEmpty(), "the eaten item is consumed");
+    }
+
+    @Test
+    void eatingConsumesOnlyOneItemFromAStack() {
+        ServerPlayer player = player();
+        player.setFoodLevel(10);
+        ItemStack twoSteaks = ItemStack.builder().type(ItemTypes.COOKED_BEEF).amount(2)
+                .version(ClientVersion.V_1_12_2).build();
+        player.setOffhandItem(twoSteaks);
+
+        BlockInteractionService.useItem(player, InteractionHand.OFF_HAND);
+
+        assertEquals(1, player.getOffhandItem().getAmount(), "the second steak is kept");
+    }
+
+    @Test
+    void rightClickingABlockWithFoodEatsWhenNothingCanBePlaced() {
+        ServerPlayer player = player();
+        player.setFoodLevel(10);
+        player.setFoodSaturation(0.0f);
+        player.getInventory().setSlot(player.getHeldItemSlot(), stack(ItemTypes.BREAD));
+
+        BlockInteractionService.place(player, 8, 200, 8, 1, InteractionHand.MAIN_HAND);
+
+        assertEquals(15, player.getFoodLevel(), "bread restores five hunger points");
+        assertTrue(player.getInventory().getSlot(player.getHeldItemSlot()).isEmpty(),
+                "legacy block-right-click is a valid eating path");
     }
 }

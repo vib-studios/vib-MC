@@ -18,13 +18,21 @@ public final class RecipeRegistry {
     private static final List<Recipe> RECIPES = new ArrayList<>();
 
     static {
-        // Basics
-        RECIPES.add(Recipe.shapeless(ItemTypes.OAK_PLANKS, 4, ItemTypes.OAK_LOG));
-        RECIPES.add(Recipe.shaped(ItemTypes.STICK, 4, new String[]{"P", "P"}, 'P', ItemTypes.OAK_PLANKS));
-        RECIPES.add(Recipe.shaped(ItemTypes.CRAFTING_TABLE, 1, new String[]{"PP", "PP"},
-                'P', ItemTypes.OAK_PLANKS));
-        RECIPES.add(Recipe.shaped(ItemTypes.CHEST, 1, new String[]{"PPP", "P P", "PPP"},
-                'P', ItemTypes.OAK_PLANKS));
+        // Basics. Every wood type turns into its own planks, and any plank makes sticks.
+        ItemType[][] logsAndPlanks = {
+                {ItemTypes.OAK_LOG, ItemTypes.OAK_PLANKS},
+                {ItemTypes.SPRUCE_LOG, ItemTypes.SPRUCE_PLANKS},
+                {ItemTypes.BIRCH_LOG, ItemTypes.BIRCH_PLANKS},
+                {ItemTypes.JUNGLE_LOG, ItemTypes.JUNGLE_PLANKS},
+                {ItemTypes.ACACIA_LOG, ItemTypes.ACACIA_PLANKS},
+                {ItemTypes.DARK_OAK_LOG, ItemTypes.DARK_OAK_PLANKS}
+        };
+        for (ItemType[] wood : logsAndPlanks) {
+            RECIPES.add(Recipe.shapeless(wood[1], 4, wood[0]));
+            RECIPES.add(Recipe.shaped(ItemTypes.STICK, 4, new String[]{"P", "P"}, 'P', wood[1]));
+            RECIPES.add(Recipe.shaped(ItemTypes.CRAFTING_TABLE, 1, new String[]{"PP", "PP"}, 'P', wood[1]));
+            RECIPES.add(Recipe.shaped(ItemTypes.CHEST, 1, new String[]{"PPP", "P P", "PPP"}, 'P', wood[1]));
+        }
         RECIPES.add(Recipe.shaped(ItemTypes.FURNACE, 1, new String[]{"CCC", "C C", "CCC"},
                 'C', ItemTypes.COBBLESTONE));
         RECIPES.add(Recipe.shaped(ItemTypes.TORCH, 4, new String[]{"C", "S"},

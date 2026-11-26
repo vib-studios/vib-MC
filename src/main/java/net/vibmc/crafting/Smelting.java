@@ -20,6 +20,10 @@ public final class Smelting {
         RESULTS.put(ItemTypes.COBBLESTONE, ItemTypes.STONE);
         RESULTS.put(ItemTypes.POTATO, ItemTypes.BAKED_POTATO);
         RESULTS.put(ItemTypes.OAK_LOG, ItemTypes.CHARCOAL);
+        RESULTS.put(ItemTypes.BEEF, ItemTypes.COOKED_BEEF);
+        RESULTS.put(ItemTypes.PORKCHOP, ItemTypes.COOKED_PORKCHOP);
+        RESULTS.put(ItemTypes.MUTTON, ItemTypes.COOKED_MUTTON);
+        RESULTS.put(ItemTypes.CHICKEN, ItemTypes.COOKED_CHICKEN);
 
         FUELS.put(ItemTypes.COAL, 1600);
         FUELS.put(ItemTypes.CHARCOAL, 1600);

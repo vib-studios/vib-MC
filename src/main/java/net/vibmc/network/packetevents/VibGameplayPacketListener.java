@@ -69,8 +69,9 @@ public final class VibGameplayPacketListener implements PacketListener {
             Vector3i position = wrapper.getBlockPosition();
             int x = position.getX(), y = position.getY(), z = position.getZ(), face = wrapper.getFaceId();
             int sequence=wrapper.getSequence();
+            com.github.retrooper.packetevents.protocol.player.InteractionHand hand = wrapper.getHand();
             submit(player, () -> {
-                BlockInteractionService.place(player, x, y, z, face);
+                BlockInteractionService.place(player, x, y, z, face, hand);
                 player.acknowledgeBlockChange(sequence);
             });
             event.setCancelled(true);
@@ -133,14 +134,22 @@ public final class VibGameplayPacketListener implements PacketListener {
             WrapperPlayClientClickWindow wrapper = new WrapperPlayClientClickWindow(event);
             int windowId = wrapper.getWindowId(), slot = wrapper.getSlot(), button = wrapper.getButton();
             WrapperPlayClientClickWindow.WindowClickType clickType = wrapper.getWindowClickType();
-            int action = wrapper.getActionNumber().isPresent() ? wrapper.getActionNumber().get() : -1;
-            submit(player, () -> net.vibmc.inventory.WindowService.click(player, windowId, slot, button, clickType, action));
+            int action = wrapper.getActionNumber().orElse(-1);
+            int stateId = wrapper.getStateId().orElse(-1);
+            submit(player, () -> net.vibmc.inventory.WindowService.click(
+                    player, windowId, slot, button, clickType, action, stateId));
             event.setCancelled(true);
         } else if (event.getPacketType() == PacketType.Play.Client.CLOSE_WINDOW) {
             submit(player, () -> net.vibmc.inventory.WindowService.close(player, false));
             event.setCancelled(true);
         } else if (event.getPacketType() == PacketType.Play.Client.USE_ITEM) {
-            submit(player, () -> net.vibmc.world.BlockInteractionService.useItem(player));
+            WrapperPlayClientUseItem wrapper = new WrapperPlayClientUseItem(event);
+            com.github.retrooper.packetevents.protocol.player.InteractionHand hand = wrapper.getHand();
+            int sequence = wrapper.getSequence();
+            submit(player, () -> {
+                net.vibmc.world.BlockInteractionService.useItem(player, hand);
+                player.acknowledgeBlockChange(sequence);
+            });
             event.setCancelled(true);
         } else if (event.getPacketType() == PacketType.Play.Client.PLAYER_DIGGING) {
             WrapperPlayClientPlayerDigging wrapper = new WrapperPlayClientPlayerDigging(event);

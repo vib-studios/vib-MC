@@ -134,8 +134,11 @@ For an existing world, the seed stored in `level.dat` takes priority over the co
 | ✅ | Block physics — falling sand/gravel, flowing water and lava, leaf decay |
 | ✅ | Hunger, food and damage (fall, void, drowning, suffocation, fire, lava, cactus, starvation) |
 | ✅ | Crafting, smelting and chest storage |
+| ✅ | Native vanilla crafting/furnace windows with all quick mouse actions |
 | ✅ | Armour and PvP combat |
 | ✅ | Mobs — hostile, passive, ranged, explosive, and the Ender Dragon |
+
+Crafting opens the vanilla 2x2 inventory grid and 3x3 workbench screen. The server does not synchronize the client recipe book across every supported version, so ingredients must be placed in the grid manually; once a result appears, all vanilla quick actions (shift-click, drag, drop, offhand swap and double-click collection) work.
 
 ## World Generation
 

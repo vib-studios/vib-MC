@@ -4,6 +4,9 @@ import net.vibmc.entity.ServerPlayer;
 import com.github.retrooper.packetevents.protocol.item.ItemStack;
 import com.github.retrooper.packetevents.protocol.item.type.ItemType;
 import com.github.retrooper.packetevents.protocol.item.type.ItemTypes;
+import com.github.retrooper.packetevents.protocol.player.InteractionHand;
+import com.github.retrooper.packetevents.protocol.sound.SoundCategory;
+import com.github.retrooper.packetevents.protocol.sound.Sounds;
 import com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState;
 import net.vibmc.player.GameMode;
 import net.vibmc.server.VibMC;
@@ -18,25 +21,54 @@ public final class BlockInteractionService {
 
     private BlockInteractionService() {}
 
-    /**
-     * Right-click with no block targeted. Only eating is implemented: the client plays its own
-     * use animation, and the server applies the whole food value at once.
-     */
+    /** Right-click with no block targeted, defaulting to the main hand for legacy packets. */
     public static void useItem(ServerPlayer player) {
+        useItem(player, InteractionHand.MAIN_HAND);
+    }
+
+    /**
+     * Eats the food in the given hand. The client plays its own use animation, so the server
+     * applies the whole food value at once and plays the eat/burp sounds for nearby players.
+     */
+    public static void useItem(ServerPlayer player, InteractionHand hand) {
         if (player.getGameModeEnum() == GameMode.SPECTATOR) return;
-        ItemStack held = player.getInventory().getSlot(player.getHeldItemSlot());
+        ItemStack held = heldItem(player, hand);
         if (!net.vibmc.inventory.Foods.isFood(held)) return;
-        if (player.getFoodLevel() >= 20 && player.getGameModeEnum() != GameMode.CREATIVE) return;
+        if (player.getFoodLevel() >= 20 && player.getGameModeEnum() != GameMode.CREATIVE
+                && held.getType() != ItemTypes.GOLDEN_APPLE) return;
         player.setFoodLevel(player.getFoodLevel() + net.vibmc.inventory.Foods.nutrition(held));
         player.setFoodSaturation(player.getFoodSaturation() + net.vibmc.inventory.Foods.saturation(held));
         player.sendHealth();
         if (player.getGameModeEnum() != GameMode.CREATIVE) {
-            player.getInventory().removeItem(player.getHeldItemSlot(), 1);
+            consumeHeldItem(player, hand);
             player.sendInventory();
         }
         Effects.sound(player.getWorld(), player.getX(), player.getY(), player.getZ(),
-                com.github.retrooper.packetevents.protocol.sound.Sounds.ENTITY_PLAYER_BURP,
-                com.github.retrooper.packetevents.protocol.sound.SoundCategory.PLAYER, 0.5f, 1.0f);
+                Sounds.ENTITY_GENERIC_EAT, SoundCategory.PLAYER, 0.9f, 1.0f);
+        Effects.sound(player.getWorld(), player.getX(), player.getY(), player.getZ(),
+                Sounds.ENTITY_PLAYER_BURP, SoundCategory.PLAYER, 0.5f, 1.0f);
+    }
+
+    private static ItemStack heldItem(ServerPlayer player, InteractionHand hand) {
+        return hand == InteractionHand.OFF_HAND ? player.getOffhandItem()
+                : player.getInventory().getSlot(player.getHeldItemSlot());
+    }
+
+    private static void consumeHeldItem(ServerPlayer player, InteractionHand hand) {
+        if (hand == InteractionHand.OFF_HAND) {
+            ItemStack held = player.getOffhandItem();
+            if (held.isEmpty()) return;
+            ItemStack left = held.copy();
+            left.setAmount(held.getAmount() - 1);
+            player.setOffhandItem(left.getAmount() <= 0 ? ItemStack.EMPTY : left);
+        } else {
+            player.getInventory().removeItem(player.getHeldItemSlot(), 1);
+        }
+    }
+
+    private static void setHeldItem(ServerPlayer player, InteractionHand hand, ItemStack item) {
+        if (hand == InteractionHand.OFF_HAND) player.setOffhandItem(item);
+        else player.getInventory().setSlot(player.getHeldItemSlot(), item);
     }
 
     /**
@@ -116,22 +148,34 @@ public final class BlockInteractionService {
         }
     }
 
+    /** Legacy entry point; modern packets supply the hand that was actually used. */
     public static void place(ServerPlayer player, int clickedX, int clickedY, int clickedZ, int face) {
+        place(player, clickedX, clickedY, clickedZ, face, InteractionHand.MAIN_HAND);
+    }
+
+    public static void place(ServerPlayer player, int clickedX, int clickedY, int clickedZ, int face,
+                             InteractionHand hand) {
         World world = player.getWorld();
         // 1.8-1.12.2 have no Use Item packet: right-clicking the air arrives here with an
         // out-of-range face, which is how eating reaches the server on those versions.
         boolean airClick = face < 0 || face >= FACE_OFFSETS.length;
         if (!airClick && !withinReach(player, clickedX, clickedY, clickedZ)) return;
         if (!airClick && openContainer(player, world, clickedX, clickedY, clickedZ)) return;
-        ItemStack held = player.getInventory().getSlot(player.getHeldItemSlot());
+        ItemStack held = heldItem(player, hand);
         if (held.isEmpty()) return;
-        if (airClick) { useItem(player); return; }
+        if (airClick) { useItem(player, hand); return; }
         if (!canModifyBlocks(player)) return;
+        // Modern clients only send USE_ITEM for air clicks. A food item has no block to place,
+        // so a right-click against any ordinary block still has to count as eating.
+        if (net.vibmc.inventory.Foods.isFood(held)) {
+            useItem(player, hand);
+            return;
+        }
         if (held.getType() == ItemTypes.ENDER_EYE) {
             List<int[]> activated = PortalDetector.insertEyeAndActivate(world, clickedX, clickedY, clickedZ);
             broadcast(world, clickedX, clickedY, clickedZ, world.getBlockAt(clickedX, clickedY, clickedZ));
             for (int[] position : activated) broadcast(world, position[0], position[1], position[2], Blocks.END_PORTAL);
-            if (player.getGameModeEnum() != GameMode.CREATIVE) { player.getInventory().removeItem(player.getHeldItemSlot(),1); player.sendInventory(); }
+            if (player.getGameModeEnum() != GameMode.CREATIVE) { consumeHeldItem(player, hand); player.sendInventory(); }
             return;
         }
         if (held.getType() == ItemTypes.FLINT_AND_STEEL) {
@@ -139,12 +183,10 @@ public final class BlockInteractionService {
             for (int[] position : activated) {
                 broadcast(world, position[0], position[1], position[2], Blocks.NETHER_PORTAL);
             }
-            if (!activated.isEmpty() && player.getGameModeEnum()!=GameMode.CREATIVE) { held.setDamageValue(held.getDamageValue()+1);if(held.getMaxDamage()>0&&held.getDamageValue()>=held.getMaxDamage())held.setAmount(0);player.getInventory().setSlot(player.getHeldItemSlot(),held);player.sendInventory(); }
+            if (!activated.isEmpty() && player.getGameModeEnum()!=GameMode.CREATIVE) { held.setDamageValue(held.getDamageValue()+1);if(held.getMaxDamage()>0&&held.getDamageValue()>=held.getMaxDamage())held.setAmount(0);setHeldItem(player, hand, held);player.sendInventory(); }
             return;
         }
-        // 1.8-1.12.2 have no Use Item packet: right-clicking the air arrives here with an
-        // out-of-range face, which is how eating reaches the server on those versions.
-        if (face < 0 || face >= FACE_OFFSETS.length) { useItem(player); return; }
+        if (face < 0 || face >= FACE_OFFSETS.length) { useItem(player, hand); return; }
         WrappedBlockState bucket = bucketFluid(held);
         if (bucket != null) {
             placeBucket(player, world, bucket, clickedX, clickedY, clickedZ, face);
@@ -166,7 +208,7 @@ public final class BlockInteractionService {
         if (world.setBlockAndUpdate(x, y, z, block)) {
             Effects.blockPlace(world, x, y, z, block);
             if (player.getGameModeEnum() != GameMode.CREATIVE) {
-                player.getInventory().removeItem(player.getHeldItemSlot(), 1);
+                consumeHeldItem(player, hand);
                 player.sendInventory();
             }
         }
@@ -222,7 +264,8 @@ public final class BlockInteractionService {
         } else if (Blocks.isType(clicked, com.github.retrooper.packetevents.protocol.world.states.type.StateTypes.CRAFTING_TABLE)) {
             session = new net.vibmc.inventory.WindowSession(player.nextWindowId(),
                     net.vibmc.inventory.WindowSession.Type.CRAFTING_TABLE, null,
-                    new net.vibmc.crafting.CraftingGrid(3), net.vibmc.world.BlockEntities.pack(x, y, z));
+                    world.blockEntities().craftingTable(x, y, z),
+                    net.vibmc.world.BlockEntities.pack(x, y, z));
         } else {
             return false;
         }

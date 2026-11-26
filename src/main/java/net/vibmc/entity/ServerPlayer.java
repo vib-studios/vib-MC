@@ -63,6 +63,7 @@ public class ServerPlayer extends Entity {
     private final net.vibmc.crafting.CraftingGrid crafting = new net.vibmc.crafting.CraftingGrid(2);
     private net.vibmc.inventory.WindowSession openWindow;
     private ItemStack carried = ItemStack.EMPTY;
+    private int inventoryStateId;
     private int nextWindowId = 1;
     private boolean sneaking, sprinting;
     private final java.util.concurrent.atomic.AtomicInteger pendingActions = new java.util.concurrent.atomic.AtomicInteger();
@@ -620,15 +621,24 @@ public class ServerPlayer extends Entity {
             items.add(sanitizeForClient(stack, version));
         }
         try {
-            send(new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerWindowItems(0,0,items,sanitizeForClient(carried.copy(), version)));
+            send(new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerWindowItems(
+                    0, inventoryStateId(), items, sanitizeForClient(carried.copy(), version)));
         } catch (Throwable t) {
             // Fallback: send empty inventory if encoding fails (prevents client crash on corrupt items)
             java.util.List<ItemStack> empty = new java.util.ArrayList<>();
             for(int i=0;i<46;i++) empty.add(ItemStack.EMPTY);
             try {
-                send(new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerWindowItems(0,0,empty,ItemStack.EMPTY));
+                send(new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerWindowItems(
+                        0, inventoryStateId(), empty, ItemStack.EMPTY));
             } catch (Throwable ignored) {}
         }
+    }
+
+    /** Drops items or amounts that this player's client cannot represent. */
+    public ItemStack sanitizeForClient(ItemStack stack) {
+        return sanitizeForClient(stack, user == null
+                ? com.github.retrooper.packetevents.protocol.player.ClientVersion.V_1_12_2
+                : user.getClientVersion());
     }
 
     private static ItemStack sanitizeForClient(ItemStack stack, com.github.retrooper.packetevents.protocol.player.ClientVersion version) {
@@ -672,6 +682,15 @@ public class ServerPlayer extends Entity {
         else if(slot>=5&&slot<=8)setArmorPiece(slot-5,item);
         else if(slot==45)setOffhandItem(item);
         else if(slot>=1&&slot<=4)crafting.setSlot(slot-1,item);
+    }
+
+    /** The state id echoed to the client in container and inventory packets. */
+    public int inventoryStateId(){return inventoryStateId;}
+
+    /** Advances the inventory state id after an accepted click or container opening. */
+    public int nextInventoryStateId(){
+        inventoryStateId = inventoryStateId == Integer.MAX_VALUE ? 1 : inventoryStateId + 1;
+        return inventoryStateId;
     }
 
     /** Allocates the next container window id, cycling through the byte range vanilla uses. */

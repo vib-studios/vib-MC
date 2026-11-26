@@ -46,7 +46,8 @@ import java.util.zip.GZIPOutputStream;
 public class WorldStorage {
     private static final int LEVEL_MAGIC = 0x56424C56;  // "VBLV"
     private static final int CONTAINER_MAGIC = 0x56424354;  // "VBCT"
-    private static final int CONTAINER_VERSION = 1;
+    /** Version 2 appends crafting-table grids after the furnace records. */
+    private static final int CONTAINER_VERSION = 2;
     private static final int ENTITY_MAGIC = 0x5642454E;  // "VBEN"
     private static final int ENTITY_VERSION = 1;
     private static final byte MOB_ENTITY = 1;
@@ -144,15 +145,16 @@ public class WorldStorage {
     }
 
     /**
-     * Chests and furnaces, keyed by packed block position. Chunk files hold block states only,
-     * so a container's contents live here instead.
+     * Chests, furnaces and crafting tables, keyed by packed block position. Chunk files hold
+     * block states only, so each block entity's contents live here instead.
      */
     public void writeContainers(net.vibmc.world.BlockEntities entities) throws IOException {
         prepare();
         java.util.Map<Long, net.vibmc.inventory.Inventory> chests = entities.all();
         java.util.Map<Long, net.vibmc.world.Furnace> furnaces = entities.allFurnaces();
+        java.util.Map<Long, net.vibmc.crafting.CraftingGrid> tables = entities.allCraftingTables();
         Path target = worldDir.resolve("containers.dat");
-        if (chests.isEmpty() && furnaces.isEmpty()) {
+        if (chests.isEmpty() && furnaces.isEmpty() && tables.isEmpty()) {
             Files.deleteIfExists(target);
             return;
         }
@@ -176,6 +178,15 @@ public class WorldStorage {
                     output.writeInt(furnace.burnTimeTotal());
                     output.writeInt(furnace.cookTime());
                 }
+                output.writeInt(tables.size());
+                for (java.util.Map.Entry<Long, net.vibmc.crafting.CraftingGrid> entry : tables.entrySet()) {
+                    net.vibmc.crafting.CraftingGrid grid = entry.getValue();
+                    com.github.retrooper.packetevents.protocol.item.ItemStack[] slots =
+                            new com.github.retrooper.packetevents.protocol.item.ItemStack[grid.size()];
+                    for (int slot = 0; slot < slots.length; slot++) slots[slot] = grid.getSlot(slot);
+                    output.writeLong(entry.getKey());
+                    writeSlots(output, slots);
+                }
             }
             move(temporary, target);
         } finally {
@@ -193,7 +204,9 @@ public class WorldStorage {
                 new GZIPInputStream(Files.newInputStream(source))))) {
             if (input.readInt() != CONTAINER_MAGIC) throw new IOException("invalid container magic");
             int version = input.readInt();
-            if (version != CONTAINER_VERSION) throw new IOException("unsupported container version " + version);
+            if (version < 1 || version > CONTAINER_VERSION) {
+                throw new IOException("unsupported container version " + version);
+            }
             int chestCount = readCount(input, MAX_CONTAINERS, "container");
             for (int index = 0; index < chestCount; index++) {
                 long position = input.readLong();
@@ -242,6 +255,20 @@ public class WorldStorage {
                 }
             } catch (IOException e) {
                 if (e.getMessage() != null && e.getMessage().contains("trailing")) throw e;
+            }
+            if (version >= 2) {
+                int tableCount = readCount(input, MAX_CONTAINERS, "crafting table");
+                for (int index = 0; index < tableCount; index++) {
+                    long position = input.readLong();
+                    com.github.retrooper.packetevents.protocol.item.ItemStack[] slots = readSlots(input);
+                    net.vibmc.crafting.CraftingGrid grid = entities.craftingTable(
+                            net.vibmc.world.BlockEntities.unpackX(position),
+                            net.vibmc.world.BlockEntities.unpackY(position),
+                            net.vibmc.world.BlockEntities.unpackZ(position));
+                    for (int slot = 0; slot < slots.length && slot < grid.size(); slot++) {
+                        grid.setSlot(slot, slots[slot]);
+                    }
+                }
             }
         }
     }
