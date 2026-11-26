@@ -271,6 +271,28 @@ class MobPacketCompatibilityTest {
     }
 
     @Test
+    void idleCreepersDoNotHissBeforePriming() throws Exception {
+        EmbeddedChannel channel = new EmbeddedChannel();
+        RecordingUser user = new RecordingUser(channel, ClientVersion.V_26_3);
+        World world = new World(1L, "creeper-ambient-test");
+        ServerPlayer viewer = new ServerPlayer(world, user, "Tester", UUID.randomUUID());
+        viewer.setPosition(0, 70, 8);
+        world.addEntity(viewer);
+        Mob creeper = new Mob(world, MobType.CREEPER, 0, 70, 0);
+        Field ambient = Mob.class.getDeclaredField("ambientTimer");
+        ambient.setAccessible(true);
+        ambient.setInt(creeper, 0);
+
+        for (int tick = 0; tick < 5; tick++) creeper.tick();
+
+        assertFalse(user.sent.stream()
+                .anyMatch(packet -> packet instanceof WrapperPlayServerSoundEffect
+                        && ((WrapperPlayServerSoundEffect) packet).getSound() == Sounds.ENTITY_CREEPER_PRIMED),
+                "idle creepers must reserve the hiss for their explosion fuse");
+        channel.finishAndReleaseAll();
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void endermanTeleportResetsTheClientMoveBaseline() throws Exception {
         for (ClientVersion version : new ClientVersion[]{ClientVersion.V_1_12_2,

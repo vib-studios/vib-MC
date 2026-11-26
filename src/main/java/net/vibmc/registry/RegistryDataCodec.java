@@ -234,6 +234,11 @@ public final class RegistryDataCodec {
                     value -> com.github.retrooper.packetevents.protocol.item.instrument.Instrument.encode(value, version));
         }
 
+        if (version.isNewerThanOrEquals(ClientVersion.V_1_21_5)) {
+            // PacketEvents ships cow variants in the wrong order and with malformed asset paths.
+            putCowVariantRegistry(out, version);
+        }
+
         if (version.isNewerThanOrEquals(ClientVersion.V_1_21_11)) {
             // Variants with baby_asset_id bug in PE 2.13.0 – use safe encoders that always include baby_asset_id for 26.1+
             putRegistryWithCodec(out, "minecraft:cat_variant",
@@ -244,10 +249,6 @@ public final class RegistryDataCodec {
                     com.github.retrooper.packetevents.protocol.entity.chicken.ChickenVariants.getRegistry(),
                     version,
                     (wrapper, value) -> encodeChickenVariantSafe(wrapper, value));
-            putRegistryWithCodec(out, "minecraft:cow_variant",
-                    com.github.retrooper.packetevents.protocol.entity.cow.CowVariants.getRegistry(),
-                    version,
-                    (wrapper, value) -> encodeCowVariantSafe(wrapper, value));
             putRegistryWithCodec(out, "minecraft:pig_variant",
                     com.github.retrooper.packetevents.protocol.entity.pig.PigVariants.getRegistry(),
                     version,
@@ -636,20 +637,43 @@ public final class RegistryDataCodec {
 
     private static NBT encodeCowVariantSafe(PacketWrapper<?> wrapper, CowVariant value) {
         try {
+            String variant = value.getName().getKey();
+            boolean modern = wrapper.getServerVersion().isNewerThanOrEquals(ServerVersion.V_26_1);
+            ResourceLocation asset = new ResourceLocation(modern
+                    ? "entity/cow/cow_" + variant
+                    : "entity/cow/" + variant + "_cow");
+            ResourceLocation baby = modern
+                    ? new ResourceLocation("entity/cow/cow_" + variant + "_baby")
+                    : asset;
             NBTCompound compound = new NBTCompound();
             compound.set("model", value.getModelType(), CowVariant.ModelType.CODEC, wrapper);
-            compound.set("asset_id", value.getAssetId(), ResourceLocation.CODEC, wrapper);
-            if (wrapper.getServerVersion().isNewerThanOrEquals(ServerVersion.V_26_1)) {
-                compound.set("baby_asset_id", value.getBabyAssetId(), ResourceLocation.CODEC, wrapper);
-            }
+            compound.set("asset_id", asset, ResourceLocation.CODEC, wrapper);
+            if (modern) compound.set("baby_asset_id", baby, ResourceLocation.CODEC, wrapper);
             return compound;
         } catch (Throwable t) {
-            try {
-                return CowVariant.CODEC.encode(wrapper, value);
-            } catch (Throwable t2) {
-                return new NBTCompound();
+            return new NBTCompound();
+        }
+    }
+
+    /** Sends cow variants in vanilla id order; PE registers them as cold, temperate, warm. */
+    private static void putCowVariantRegistry(
+            Map<ResourceLocation, List<WrapperConfigServerRegistryData.RegistryElement>> out,
+            ClientVersion version) {
+        ResourceLocation key = new ResourceLocation("minecraft:cow_variant");
+        List<WrapperConfigServerRegistryData.RegistryElement> entries = new ArrayList<>();
+        for (String name : new String[]{"temperate", "warm", "cold"}) {
+            for (CowVariant value : com.github.retrooper.packetevents.protocol.entity.cow.CowVariants
+                    .getRegistry().getEntries()) {
+                if (!value.getName().getKey().equals(name) || value.getId(version) < 0) continue;
+                try {
+                    PacketWrapper<?> wrapper = PacketWrapper.createDummyWrapper(version);
+                    entries.add(new WrapperConfigServerRegistryData.RegistryElement(
+                            value.getName(), encodeCowVariantSafe(wrapper, value)));
+                } catch (Throwable ignored) {
+                }
             }
         }
+        if (!entries.isEmpty()) out.put(key, Collections.unmodifiableList(entries));
     }
 
     private static NBT encodePigVariantSafe(PacketWrapper<?> wrapper, PigVariant value) {

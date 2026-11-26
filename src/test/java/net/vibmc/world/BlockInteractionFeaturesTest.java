@@ -8,11 +8,13 @@ import com.github.retrooper.packetevents.protocol.world.states.enums.Half;
 import com.github.retrooper.packetevents.protocol.world.states.enums.West;
 import com.github.retrooper.packetevents.protocol.world.states.type.StateTypes;
 import net.vibmc.entity.ServerPlayer;
+import net.vibmc.entity.mob.ItemEntity;
 import net.vibmc.world.storage.WorldStorage;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -60,6 +62,57 @@ class BlockInteractionFeaturesTest {
         BlockInteractionService.place(player, 0, 91, 0, 1);
         assertFalse(world.getBlockAt(0, 91, 0).isOpen());
         assertFalse(world.getBlockAt(0, 92, 0).isOpen());
+    }
+
+    @Test
+    void diggingEitherDoorHalfRemovesBothAndDropsOneDoor() {
+        for (int brokenY : new int[]{91, 92}) {
+            World world = world("door-break-" + brokenY);
+            ServerPlayer player = player(world);
+            hold(player, ItemTypes.OAK_DOOR, 2);
+
+            BlockInteractionService.place(player, 0, 90, 0, 1);
+            BlockInteractionService.dig(player, 2, 0, brokenY, 0);
+
+            assertTrue(Blocks.isAir(world.getBlockAt(0, 91, 0)));
+            assertTrue(Blocks.isAir(world.getBlockAt(0, 92, 0)));
+            List<ItemEntity> drops = new java.util.ArrayList<>();
+            for (net.vibmc.entity.Entity entity : world.getEntities()) {
+                if (entity instanceof ItemEntity) drops.add((ItemEntity) entity);
+            }
+            assertEquals(1, drops.size(), "a two-block door must only drop one item");
+            assertEquals(ItemTypes.OAK_DOOR, drops.get(0).stack().getType());
+            assertEquals(1, drops.get(0).stack().getAmount());
+        }
+    }
+
+    @Test
+    void flintAndSteelPrimesClickedTntInsteadOfPlacingFire() {
+        World world = world("tnt");
+        world.setBlockAt(0, 90, 0, Blocks.TNT);
+        ServerPlayer player = player(world);
+        hold(player, ItemTypes.FLINT_AND_STEEL, 1);
+
+        BlockInteractionService.place(player, 0, 90, 0, 1);
+
+        assertTrue(Blocks.isPrimedTnt(world.getBlockAt(0, 90, 0)));
+        assertTrue(Blocks.isAir(world.getBlockAt(0, 91, 0)),
+                "lighting TNT must not also place a fire block above it");
+    }
+
+    @Test
+    void primedTntExplodesAfterItsFuse() {
+        World world = world("tnt-explode");
+        world.setBlockAt(0, 90, 0, Blocks.TNT);
+        world.setBlockAt(1, 90, 0, Blocks.STONE);
+        ServerPlayer player = player(world);
+        hold(player, ItemTypes.FLINT_AND_STEEL, 1);
+
+        BlockInteractionService.place(player, 0, 90, 0, 1);
+        for (int tick = 0; tick <= 80; tick++) world.tick(tick);
+
+        assertTrue(Blocks.isAir(world.getBlockAt(0, 90, 0)));
+        assertTrue(Blocks.isAir(world.getBlockAt(1, 90, 0)));
     }
 
     @Test

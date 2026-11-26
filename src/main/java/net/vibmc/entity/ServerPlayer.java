@@ -1,5 +1,6 @@
 package net.vibmc.entity;
 
+import net.vibmc.inventory.Armor;
 import net.vibmc.inventory.Inventory;
 import net.vibmc.inventory.PlayerInventory;
 import com.github.retrooper.packetevents.protocol.item.ItemStack;
@@ -153,7 +154,7 @@ public class ServerPlayer extends Entity {
             hurtCooldown=10;
         }
         float applied=source.reducedByArmor()
-                ?net.vibmc.inventory.Armor.reduce(amount,net.vibmc.inventory.Armor.totalPoints(store.armor()))
+                ? Armor.reduce(amount,Armor.totalPoints(store.armor()))
                 :amount;
         lastDamageSource=source;
         lastAttacker=attacker;

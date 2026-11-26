@@ -111,6 +111,33 @@ class RegistryDataCodecTest {
     }
 
     @Test
+    void cowVariantsPointAtRealTexturesOnEveryModernGeneration() {
+        for (ClientVersion version : new ClientVersion[]{ClientVersion.V_1_21_5,
+                ClientVersion.V_1_21_11, ClientVersion.V_26_1, ClientVersion.V_26_3}) {
+            Map<ResourceLocation, List<WrapperConfigServerRegistryData.RegistryElement>> regs =
+                    RegistryDataCodec.splitRegistries(version);
+            List<WrapperConfigServerRegistryData.RegistryElement> cows =
+                    regs.get(new ResourceLocation("minecraft:cow_variant"));
+            assertNotNull(cows, "cow_variant must be sent to " + version);
+            assertEquals(3, cows.size());
+            assertEquals("minecraft:temperate", cows.get(0).getId().toString());
+            for (WrapperConfigServerRegistryData.RegistryElement cow : cows) {
+                NBTCompound data = (NBTCompound) cow.getData();
+                String asset = data.getStringTagValueOrThrow("asset_id");
+                assertFalse(asset.contains("cow_cow"), "bad cow texture path: " + asset);
+            }
+            NBTCompound temperate = (NBTCompound) cows.get(0).getData();
+            if (version.isNewerThanOrEquals(ClientVersion.V_26_1)) {
+                assertTrue(temperate.getStringTagValueOrThrow("asset_id").endsWith("cow_temperate"));
+                assertTrue(temperate.getStringTagValueOrThrow("baby_asset_id")
+                        .endsWith("cow_temperate_baby"));
+            } else {
+                assertTrue(temperate.getStringTagValueOrThrow("asset_id").endsWith("temperate_cow"));
+            }
+        }
+    }
+
+    @Test
     void twentySixThreeHasRegistriesAddedInThatRelease() {
         Map<ResourceLocation, List<WrapperConfigServerRegistryData.RegistryElement>> regs =
                 RegistryDataCodec.splitRegistries(ClientVersion.V_26_3);

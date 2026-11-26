@@ -146,8 +146,12 @@ public final class VibGameplayPacketListener implements PacketListener {
             WrapperPlayClientUseItem wrapper = new WrapperPlayClientUseItem(event);
             com.github.retrooper.packetevents.protocol.player.InteractionHand hand = wrapper.getHand();
             int sequence = wrapper.getSequence();
+            boolean modernAim = player.getUser() != null && player.getUser().getClientVersion()
+                    .isNewerThanOrEquals(com.github.retrooper.packetevents.protocol.player.ClientVersion.V_1_21);
+            float yaw = modernAim ? wrapper.getYaw() : player.getYaw();
+            float pitch = modernAim ? wrapper.getPitch() : player.getPitch();
             submit(player, () -> {
-                net.vibmc.world.BlockInteractionService.useItem(player, hand);
+                net.vibmc.world.BlockInteractionService.useItem(player, hand, yaw, pitch);
                 player.acknowledgeBlockChange(sequence);
             });
             event.setCancelled(true);

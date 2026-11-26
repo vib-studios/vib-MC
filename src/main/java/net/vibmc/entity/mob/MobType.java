@@ -29,7 +29,7 @@ public enum MobType {
             drop(ItemTypes.BONE, 0, 2, 1.0f), drop(ItemTypes.ARROW, 0, 2, 1.0f)),
     CREEPER(EntityTypes.CREEPER, "Creeper", 20, 0.16, 3.5, 0, 0,
             Behavior.EXPLOSIVE, WorldEnvironment.OVERWORLD, true, false,
-            Sounds.ENTITY_CREEPER_PRIMED, Sounds.ENTITY_CREEPER_HURT, Sounds.ENTITY_CREEPER_DEATH,
+            null, Sounds.ENTITY_CREEPER_HURT, Sounds.ENTITY_CREEPER_DEATH,
             drop(ItemTypes.GUNPOWDER, 0, 2, 1.0f)),
     SPIDER(EntityTypes.SPIDER, "Spider", 16, 0.17, 3.5, 2.0f, 16,
             Behavior.MELEE, WorldEnvironment.OVERWORLD, true, false,

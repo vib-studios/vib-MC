@@ -85,10 +85,37 @@ public final class BlockUpdates {
     private void apply(int x, int y, int z) {
         WrappedBlockState state = world.getBlockAt(x, y, z);
         if (Blocks.same(state, Blocks.AIR)) return;
+        if (Blocks.isPrimedTnt(state)) { explodeTnt(x, y, z); return; }
         if (Blocks.isGravityAffected(state)) { applyGravity(state, x, y, z); return; }
         if (Blocks.isFluid(state)) { applyFluid(state, x, y, z); return; }
         if (state.getType() == StateTypes.OAK_LEAVES) { applyLeafDecay(x, y, z); return; }
         if (needsSupport(state) && !isSupported(state, x, y, z)) breakNaturally(state, x, y, z);
+    }
+
+    /** A lit TNT block detonates after its fuse and takes nearby breakable blocks with it. */
+    private void explodeTnt(int x, int y, int z) {
+        world.setBlockAndUpdate(x, y, z, Blocks.AIR);
+        Effects.sound(world, x + 0.5, y + 0.5, z + 0.5,
+                com.github.retrooper.packetevents.protocol.sound.Sounds.ENTITY_GENERIC_EXPLODE,
+                com.github.retrooper.packetevents.protocol.sound.SoundCategory.HOSTILE, 1.2f, 0.8f);
+        for (int dx = -3; dx <= 3; dx++) {
+            for (int dy = -3; dy <= 3; dy++) {
+                for (int dz = -3; dz <= 3; dz++) {
+                    if (dx * dx + dy * dy + dz * dz > 12) continue;
+                    int bx = x + dx, by = y + dy, bz = z + dz;
+                    WrappedBlockState state = world.getBlockAt(bx, by, bz);
+                    if (state == null || Blocks.isAir(state) || Blocks.isFluid(state)
+                            || Blocks.isBedrock(state) || Blocks.isEndPortal(state)
+                            || Blocks.isNetherPortal(state)) continue;
+                    if (Blocks.isPrimedTnt(state)) {
+                        schedule(bx, by, bz, 10);
+                        continue;
+                    }
+                    BlockDrops.spawnDrop(world, bx, by, bz, state, null, null);
+                    world.setBlockAndUpdate(bx, by, bz, Blocks.AIR);
+                }
+            }
+        }
     }
 
     /** Sand and gravel drop until they land on something. */

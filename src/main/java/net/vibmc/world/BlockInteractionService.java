@@ -1,6 +1,7 @@
 package net.vibmc.world;
 
 import net.vibmc.entity.ServerPlayer;
+import net.vibmc.entity.mob.EnderPearlEntity;
 import com.github.retrooper.packetevents.protocol.item.ItemStack;
 import com.github.retrooper.packetevents.protocol.item.type.ItemType;
 import com.github.retrooper.packetevents.protocol.item.type.ItemTypes;
@@ -39,8 +40,16 @@ public final class BlockInteractionService {
      * applies the whole food value at once and plays the eat/burp sounds for nearby players.
      */
     public static void useItem(ServerPlayer player, InteractionHand hand) {
+        useItem(player, hand, player.getYaw(), player.getPitch());
+    }
+
+    public static void useItem(ServerPlayer player, InteractionHand hand, float yaw, float pitch) {
         if (player.getGameModeEnum() == GameMode.SPECTATOR) return;
         ItemStack held = heldItem(player, hand);
+        if (held.getType() == ItemTypes.ENDER_PEARL) {
+            throwPearl(player, hand, yaw, pitch);
+            return;
+        }
         if (!net.vibmc.inventory.Foods.isFood(held)) return;
         if (player.getFoodLevel() >= 20 && player.getGameModeEnum() != GameMode.CREATIVE
                 && held.getType() != ItemTypes.GOLDEN_APPLE) return;
@@ -55,6 +64,22 @@ public final class BlockInteractionService {
                 Sounds.ENTITY_GENERIC_EAT, SoundCategory.PLAYER, 0.9f, 1.0f);
         Effects.sound(player.getWorld(), player.getX(), player.getY(), player.getZ(),
                 Sounds.ENTITY_PLAYER_BURP, SoundCategory.PLAYER, 0.5f, 1.0f);
+    }
+
+    private static void throwPearl(ServerPlayer player, InteractionHand hand, float yaw, float pitch) {
+        World world = player.getWorld();
+        if (world == null) return;
+        if (player.getGameModeEnum() == GameMode.CREATIVE) {
+            // Creative keeps the stack but still gets to throw the projectile.
+        } else {
+            consumeHeldItem(player, hand);
+            player.sendInventory();
+        }
+        Effects.sound(world, player.getX(), player.getY() + 1.6, player.getZ(),
+                Sounds.ENTITY_ENDER_PEARL_THROW, SoundCategory.PLAYER, 1.0f, 1.0f);
+        EnderPearlEntity pearl = new EnderPearlEntity(world, player, yaw, pitch);
+        world.addEntity(pearl);
+        EnderPearlEntity.spawnToViewers(pearl);
     }
 
     private static ItemStack heldItem(ServerPlayer player, InteractionHand hand) {
@@ -120,8 +145,21 @@ public final class BlockInteractionService {
                 && (player.getGameModeEnum() == GameMode.CREATIVE || Blocks.isFire(existing)));
         if (!complete) return;
         if (Blocks.isAir(existing) || Blocks.isBedrock(existing)) return;
+        // A door is one logical block split across two coordinates. Break both halves even
+        // when the client reports only the half it targeted, but keep the single block drop.
+        WrappedBlockState partner = null;
+        int partnerY = y;
+        if (isDoor(existing) && existing.hasProperty(StateValue.HALF)) {
+            partnerY = half(existing) == Half.UPPER ? y - 1 : y + 1;
+            WrappedBlockState other = world.getBlockAt(x, partnerY, z);
+            if (isDoor(other) && other.getType() == existing.getType()
+                    && half(other) != half(existing)) partner = other;
+        }
         if (!world.setBlockAndUpdate(x, y, z, Blocks.AIR)) return;
         Effects.blockBreak(world, x, y, z, existing);
+        if (partner != null && world.setBlockAndUpdate(x, partnerY, z, Blocks.AIR)) {
+            Effects.blockBreak(world, x, partnerY, z, partner);
+        }
         // Anyone still looking into this container would otherwise keep a live handle to its
         // inventory and could take the contents out again after the breaker received them.
         closeViewers(world, x, y, z);
@@ -181,10 +219,15 @@ public final class BlockInteractionService {
         // 1.8-1.12.2 have no Use Item packet: right-clicking the air arrives here with an
         // out-of-range face, which is how eating reaches the server on those versions.
         boolean airClick = face < 0 || face >= FACE_OFFSETS.length;
+        ItemStack held = heldItem(player, hand);
+        // Throwing takes priority over interacting with whatever block was clicked.
+        if (held.getType() == ItemTypes.ENDER_PEARL) {
+            useItem(player, hand, player.getYaw(), player.getPitch());
+            return;
+        }
         if (!airClick && !withinReach(player, clickedX, clickedY, clickedZ)) return;
         if (!airClick && openContainer(player, world, clickedX, clickedY, clickedZ)) return;
         if (!airClick && interactWithBlock(player, world, clickedX, clickedY, clickedZ, hand)) return;
-        ItemStack held = heldItem(player, hand);
         if (held.isEmpty()) return;
         if (airClick) { useItem(player, hand); return; }
         if (!canModifyBlocks(player)) return;
@@ -381,6 +424,22 @@ public final class BlockInteractionService {
     /** Flint and steel lights the clicked face and still ignites valid portal frames. */
     private static void lightFire(ServerPlayer player, World world, InteractionHand hand,
                                   int x, int y, int z, int face) {
+        WrappedBlockState clicked = world.getBlockAt(x, y, z);
+        if (Blocks.isTnt(clicked)) {
+            if (Blocks.isPrimedTnt(clicked)) return;
+            if (world.setBlockAndUpdate(x, y, z, Blocks.primedTnt())) {
+                world.blockUpdates().schedule(x, y, z, 80);
+                Effects.sound(world, x + 0.5, y + 0.5, z + 0.5,
+                        Sounds.ITEM_FLINTANDSTEEL_USE, SoundCategory.PLAYER, 1.0f, 1.0f);
+                Effects.sound(world, x + 0.5, y + 0.5, z + 0.5,
+                        Sounds.ENTITY_TNT_PRIMED, SoundCategory.BLOCK, 1.0f, 1.0f);
+                if (player.getGameModeEnum() != GameMode.CREATIVE) {
+                    damageHeldItem(player, hand);
+                    player.sendInventory();
+                }
+            }
+            return;
+        }
         List<int[]> activated = PortalDetector.activateNear(world, x, y, z);
         boolean used = false;
         for (int[] position : activated) broadcast(world, position[0], position[1], position[2], Blocks.NETHER_PORTAL);

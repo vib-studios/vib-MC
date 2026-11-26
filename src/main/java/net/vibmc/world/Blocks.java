@@ -19,7 +19,7 @@ public final class Blocks {
     }
 
     public static final WrappedBlockState AIR=state(StateTypes.AIR),STONE=state(StateTypes.STONE),GRASS=state(StateTypes.GRASS_BLOCK),DIRT=state(StateTypes.DIRT),WOOD=state(StateTypes.OAK_LOG),OAK_PLANKS=state(StateTypes.OAK_PLANKS),LEAVES=state(StateTypes.OAK_LEAVES),GLASS=state(StateTypes.GLASS),WATER=state(StateTypes.WATER),LAVA=state(StateTypes.LAVA),CHEST=state(StateTypes.CHEST),FURNACE=state(StateTypes.FURNACE),CRAFTING_TABLE=state(StateTypes.CRAFTING_TABLE),DOOR=state(StateTypes.OAK_DOOR),TRAPDOOR=state(StateTypes.OAK_TRAPDOOR),SAND=state(StateTypes.SAND),GRAVEL=state(StateTypes.GRAVEL),BEDROCK=state(StateTypes.BEDROCK),ANDESITE=state(StateTypes.ANDESITE),DIORITE=state(StateTypes.DIORITE),COAL_ORE=state(StateTypes.COAL_ORE),IRON_ORE=state(StateTypes.IRON_ORE),OBSIDIAN=state(StateTypes.OBSIDIAN),NETHERRACK=state(StateTypes.NETHERRACK),SOUL_SAND=state(StateTypes.SOUL_SAND),GLOWSTONE=state(StateTypes.GLOWSTONE),NETHER_PORTAL=state(StateTypes.NETHER_PORTAL),END_STONE=state(StateTypes.END_STONE),END_PORTAL=state(StateTypes.END_PORTAL),FIRE=state(StateTypes.FIRE),END_PORTAL_FRAME=state(StateTypes.END_PORTAL_FRAME);
-    public static final WrappedBlockState COBBLESTONE=state(StateTypes.COBBLESTONE),COBBLESTONE_WALL=state(StateTypes.COBBLESTONE_WALL),CACTUS=state(StateTypes.CACTUS),DEAD_BUSH=state(StateTypes.DEAD_BUSH),GOLD_ORE=state(StateTypes.GOLD_ORE),DIAMOND_ORE=state(StateTypes.DIAMOND_ORE),REDSTONE_ORE=state(StateTypes.REDSTONE_ORE),LAPIS_ORE=state(StateTypes.LAPIS_ORE),EMERALD_ORE=state(StateTypes.EMERALD_ORE);
+    public static final WrappedBlockState COBBLESTONE=state(StateTypes.COBBLESTONE),COBBLESTONE_WALL=state(StateTypes.COBBLESTONE_WALL),CACTUS=state(StateTypes.CACTUS),DEAD_BUSH=state(StateTypes.DEAD_BUSH),GOLD_ORE=state(StateTypes.GOLD_ORE),DIAMOND_ORE=state(StateTypes.DIAMOND_ORE),REDSTONE_ORE=state(StateTypes.REDSTONE_ORE),LAPIS_ORE=state(StateTypes.LAPIS_ORE),EMERALD_ORE=state(StateTypes.EMERALD_ORE),TNT=state(StateTypes.TNT);
     public static final WrappedBlockState END_PORTAL_FRAME_FILLED=filledFrame();
     private static WrappedBlockState filledFrame(){
         WrappedBlockState value=END_PORTAL_FRAME.clone();
@@ -44,6 +44,11 @@ public final class Blocks {
     public static boolean isWater(WrappedBlockState state){return isType(state,StateTypes.WATER);}
     public static boolean isLava(WrappedBlockState state){return isType(state,StateTypes.LAVA);}
     public static boolean isCactus(WrappedBlockState state){return isType(state,StateTypes.CACTUS);}
+    public static boolean isTnt(WrappedBlockState state){return isType(state,StateTypes.TNT);}
+    public static boolean isPrimedTnt(WrappedBlockState state){
+        return isTnt(state) && state.hasProperty(com.github.retrooper.packetevents.protocol.world.states.type.StateValue.UNSTABLE)
+                && state.isUnstable();
+    }
     public static boolean isNetherPortal(WrappedBlockState state){return isType(state,StateTypes.NETHER_PORTAL);}
     public static boolean isEndPortal(WrappedBlockState state){return isType(state,StateTypes.END_PORTAL);}
     public static boolean isWood(WrappedBlockState state){return isType(state,StateTypes.OAK_LOG);}
@@ -80,6 +85,13 @@ public final class Blocks {
     public static int fluidLevel(WrappedBlockState state){
         return state!=null&&state.hasProperty(com.github.retrooper.packetevents.protocol.world.states.type.StateValue.LEVEL)
                 ?state.getLevel():0;
+    }
+
+    /** A lit TNT state, ready to be broadcast to clients of every generation. */
+    public static WrappedBlockState primedTnt(){
+        WrappedBlockState tnt=TNT.clone();
+        tnt.setUnstable(true);
+        return tnt;
     }
 
     /** A copy of a fluid state at the given flow level. */
