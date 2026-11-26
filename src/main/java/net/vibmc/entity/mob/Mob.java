@@ -31,6 +31,7 @@ import net.vibmc.entity.Entity;
 import net.vibmc.entity.ServerPlayer;
 import net.vibmc.server.VibMC;
 import net.vibmc.server.util.Logger;
+import net.vibmc.world.BlockDrops;
 import net.vibmc.world.Blocks;
 import net.vibmc.world.Effects;
 import net.vibmc.world.World;
@@ -261,7 +262,12 @@ public class Mob extends Entity {
         }
     }
 
-    /** Whether the player's view ray passes close enough to this mob's eyes to anger it. */
+    /**
+     * Eye contact means the player's crosshair ray actually passes through the Enderman's eyes,
+     * not merely that the mob is somewhere in front of the player. A wide cone made almost every
+     * nearby player provoke one, so require the ray to come within a quarter block of the eye
+     * point instead.
+     */
     private boolean isLookingAtMe(ServerPlayer player) {
         if (player == null || player.isSneaking() || !hasLineOfSight(player)) return false;
         double yaw = Math.toRadians(player.getYaw());
@@ -274,10 +280,13 @@ public class Mob extends Entity {
         double tx = x - player.getX();
         double ty = y + mobEyeHeight() - (player.getY() + 1.62);
         double tz = z - player.getZ();
-        double length = Math.sqrt(tx * tx + ty * ty + tz * tz);
-        if (length < 0.001) return true;
-        double dot = (dx * tx + dy * ty + dz * tz) / length;
-        return dot > 0.94; // roughly a 20 degree cone around the mob's eyes
+        double along = tx * dx + ty * dy + tz * dz;
+        if (along <= 0) return false;
+        double closestX = player.getX() + dx * along - x;
+        double closestY = player.getY() + 1.62 + dy * along - (y + mobEyeHeight());
+        double closestZ = player.getZ() + dz * along - z;
+        double miss = closestX * closestX + closestY * closestY + closestZ * closestZ;
+        return miss <= 0.25 * 0.25;
     }
 
     private double followRangeSq() {
@@ -762,6 +771,7 @@ public class Mob extends Entity {
                             || Blocks.same(state, Blocks.END_PORTAL)
                             || Blocks.same(state, Blocks.NETHER_PORTAL)) continue;
                     world.blockEntities().remove(bx, by, bz);
+                    BlockDrops.spawnDrop(world, bx, by, bz, state, null, null);
                     world.setBlockAndUpdate(bx, by, bz, Blocks.AIR);
                 }
             }

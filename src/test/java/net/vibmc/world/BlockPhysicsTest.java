@@ -1,5 +1,7 @@
 package net.vibmc.world;
 
+import com.github.retrooper.packetevents.protocol.item.type.ItemTypes;
+import net.vibmc.entity.mob.ItemEntity;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -181,6 +183,9 @@ class BlockPhysicsTest {
 
         assertTrue(Blocks.same(world.getBlockAt(x, base, z), Blocks.AIR),
                 "a cactus must break when a solid block is placed against it");
+        assertTrue(world.getEntities().stream().anyMatch(entity -> entity instanceof ItemEntity
+                        && ((ItemEntity) entity).stack().getType() == ItemTypes.CACTUS),
+                "a cactus broken by a block update must drop itself without a player");
     }
 
     @Test

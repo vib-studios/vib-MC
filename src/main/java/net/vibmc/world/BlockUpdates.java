@@ -199,6 +199,7 @@ public final class BlockUpdates {
     }
 
     private void breakNaturally(WrappedBlockState state, int x, int y, int z) {
+        BlockDrops.spawnDrop(world, x, y, z, state, null, null);
         world.setBlockAndUpdate(x, y, z, Blocks.AIR);
         Effects.blockBreak(world, x, y, z, state);
     }

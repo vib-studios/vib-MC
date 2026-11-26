@@ -7,14 +7,18 @@ import com.github.retrooper.packetevents.protocol.player.ClientVersion;
 import com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState;
 import com.github.retrooper.packetevents.protocol.world.states.type.StateType;
 import com.github.retrooper.packetevents.protocol.world.states.type.StateTypes;
+import net.vibmc.entity.mob.ItemEntity;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Random;
+import java.util.UUID;
 
 /**
  * What a broken block yields, and which tool is required to yield anything.
  *
- * vib-MC has no item entities, so drops go straight into the breaking player's inventory.
+ * Player mining honours tool tiers. Blocks destroyed by an explosion, decay, or a block update
+ * ignore tiers and drop as visible item entities so no destruction silently eats the loot.
  * The tables follow 1.12.2 semantics: stone yields cobblestone, ores that need smelting drop
  * themselves, and ores that do not drop their material.
  */
@@ -26,6 +30,7 @@ public final class BlockDrops {
     private static final Map<StateType, int[]> DROP_AMOUNTS = new HashMap<>();
     private static final Map<StateType, Tier> PICKAXE_TIERS = new HashMap<>();
     private static final Map<ItemType, Tier> PICKAXE_LEVELS = new HashMap<>();
+    private static final Random DROP_RANDOM = new Random();
 
     static {
         // Blocks whose drop differs from the block itself.
@@ -99,17 +104,27 @@ public final class BlockDrops {
         return heldTier(held).ordinal() >= requiredTier(block).ordinal();
     }
 
-    /**
-     * The stack a block yields, or an empty stack when it yields nothing. {@code random} is
-     * the world's generator so variable drops stay reproducible within a session.
-     */
-    public static ItemStack drop(WrappedBlockState block, ItemStack held, java.util.Random random) {
-        if (block == null || Blocks.same(block, Blocks.AIR) || Blocks.isFluid(block)) return ItemStack.EMPTY;
+    /** The stack a player earns by mining {@code block} with {@code held}. */
+    public static ItemStack drop(WrappedBlockState block, ItemStack held, Random random) {
         if (!canHarvest(block, held)) return ItemStack.EMPTY;
+        return dropIgnoringTool(block, random);
+    }
+
+    /**
+     * The stack a block yields when something other than a player destroys it. Explosions and
+     * decay do not care about tool tiers, so stone still drops cobblestone without a pickaxe.
+     */
+    public static ItemStack destroyDrop(WrappedBlockState block, Random random) {
+        return dropIgnoringTool(block, random);
+    }
+
+    private static ItemStack dropIgnoringTool(WrappedBlockState block, Random random) {
+        if (block == null || Blocks.same(block, Blocks.AIR) || Blocks.isFluid(block)) return ItemStack.EMPTY;
+        Random source = random != null ? random : DROP_RANDOM;
         // Leaves are the only food source in a world with no farming or mobs, so they drop
         // apples more generously than vanilla's 0.5%.
         if (block.getType() == StateTypes.OAK_LEAVES) {
-            return random.nextInt(20) == 0
+            return source.nextInt(20) == 0
                     ? ItemStack.builder().type(ItemTypes.APPLE).amount(1)
                         .version(ClientVersion.V_1_12_2).build()
                     : ItemStack.EMPTY;
@@ -119,9 +134,23 @@ public final class BlockDrops {
         if (type == null || type == ItemTypes.AIR) return ItemStack.EMPTY;
         int amount = 1;
         int[] range = DROP_AMOUNTS.get(block.getType());
-        if (range != null) amount = range[0] + random.nextInt(range[1] - range[0] + 1);
+        if (range != null) amount = range[0] + source.nextInt(range[1] - range[0] + 1);
         // Gravel occasionally yields flint instead of itself, as in vanilla.
-        if (Blocks.same(block, Blocks.GRAVEL) && random.nextInt(10) == 0) type = ItemTypes.FLINT;
+        if (Blocks.same(block, Blocks.GRAVEL) && source.nextInt(10) == 0) type = ItemTypes.FLINT;
         return ItemStack.builder().type(type).amount(amount).version(ClientVersion.V_1_12_2).build();
+    }
+
+    /**
+     * Spawns the block's drop as a real item entity. {@code held} is null when nothing player-like
+     * destroyed the block, in which case tool tiers are ignored and anyone may collect the drop.
+     */
+    public static void spawnDrop(World world, int x, int y, int z, WrappedBlockState block,
+                                 ItemStack held, UUID owner) {
+        if (world == null) return;
+        ItemStack drop = held == null ? destroyDrop(block, DROP_RANDOM) : drop(block, held, DROP_RANDOM);
+        if (drop.isEmpty()) return;
+        ItemEntity item = new ItemEntity(world, drop, x + 0.5, y + 0.5, z + 0.5, owner);
+        world.addEntity(item);
+        ItemEntity.spawnToViewers(item);
     }
 }

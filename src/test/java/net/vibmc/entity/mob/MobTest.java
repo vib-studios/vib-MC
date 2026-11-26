@@ -255,7 +255,7 @@ class MobTest {
         Mob enderman = new Mob(world, MobType.ENDERMAN, 8.5, 70, 8.5);
         ServerPlayer player = new ServerPlayer(world, null, "Tester", UUID.randomUUID());
         player.setPosition(8.5, 70, 18.5);
-        player.setRotation(180.0f, 0.0f);
+        player.setRotation(180.0f, (float) -Math.toDegrees(Math.atan2(0.93, 10.0)));
 
         Method looking = Mob.class.getDeclaredMethod("isLookingAtMe", ServerPlayer.class);
         looking.setAccessible(true);
@@ -539,7 +539,7 @@ class MobTest {
         Mob enderman = new Mob(world, MobType.ENDERMAN, 8.5, 70, 8.5);
         ServerPlayer provoker = new ServerPlayer(world, null, "Provoker", UUID.randomUUID());
         provoker.setPosition(8.5, 70, 18.5);
-        provoker.setRotation(180.0f, 0.0f);
+        provoker.setRotation(180.0f, (float) -Math.toDegrees(Math.atan2(0.93, 10.0)));
         world.addEntity(provoker);
 
         Method updateTarget = Mob.class.getDeclaredMethod("updateTarget");
@@ -564,6 +564,35 @@ class MobTest {
     }
 
     @Test
+    void endermanEyeContactRequiresTheCrosshairToHitTheEyes() throws Exception {
+        World world = new World(42L, "enderman-eye-contact-test");
+        world.setBlockAt(8, 69, 8, Blocks.STONE);
+        Mob enderman = new Mob(world, MobType.ENDERMAN, 8.5, 70, 8.5);
+        world.addEntity(enderman);
+        ServerPlayer player = new ServerPlayer(world, null, "Tester", UUID.randomUUID());
+        player.setPosition(8.5, 70, 12.5);
+        world.addEntity(player);
+
+        Method updateTarget = Mob.class.getDeclaredMethod("updateTarget");
+        updateTarget.setAccessible(true);
+        Field thinkTimer = Mob.class.getDeclaredField("thinkTimer");
+        thinkTimer.setAccessible(true);
+
+        // Looking at the torso four blocks away is not eye contact.
+        player.setRotation(180.0f, (float) Math.toDegrees(Math.atan2(0.42, 4.0)));
+        thinkTimer.setInt(enderman, 0);
+        updateTarget.invoke(enderman);
+        assertFalse(enderman.isProvoked(), "looking at an enderman's body provoked it");
+
+        // Looking precisely at the eyes from the same spot does provoke it.
+        player.setRotation(180.0f, (float) -Math.toDegrees(Math.atan2(0.93, 4.0)));
+        thinkTimer.setInt(enderman, 0);
+        updateTarget.invoke(enderman);
+        assertTrue(enderman.isProvoked(), "precise eye contact did not provoke the enderman");
+        assertSame(player, enderman.target(), "enderman targeted a different player");
+    }
+
+    @Test
     void creeperExplosionsBreakBlocksAndKnockPlayersBack() throws Exception {
         World world = new World(42L, "creeper-explosion-world-test");
         for (int z = 8; z <= 12; z++) world.setBlockAt(8, 69, z, Blocks.STONE);
@@ -583,6 +612,8 @@ class MobTest {
 
         assertTrue(Blocks.same(world.getBlockAt(9, 70, 8), Blocks.AIR),
                 "explosion left a block standing inside its radius");
+        assertTrue(world.getEntities().stream().anyMatch(entity -> entity instanceof ItemEntity),
+                "explosion destroyed blocks without dropping anything");
         assertTrue(player.getHealth() < beforeHealth, "explosion did not damage the player");
         assertTrue(player.getZ() > beforeZ + 0.1, "explosion did not knock the player away");
     }
@@ -609,6 +640,18 @@ class MobTest {
                             && ((ItemEntity) entity).stack().getType() == ItemTypes.GUNPOWDER);
         }
         assertTrue(dropped, "a primed creeper never dropped gunpowder when it exploded");
+    }
+
+    @Test
+    void mobsDropLootEvenWhenNoPlayerKilledThem() {
+        World world = new World(42L, "mob-loot-no-killer-test");
+        Mob cow = new Mob(world, MobType.COW, 8.5, 70, 8.5);
+        world.addEntity(cow);
+
+        cow.die();
+
+        assertTrue(world.getEntities().stream().anyMatch(entity -> entity instanceof ItemEntity),
+                "a mob that died without a player killer dropped nothing");
     }
 
     @Test

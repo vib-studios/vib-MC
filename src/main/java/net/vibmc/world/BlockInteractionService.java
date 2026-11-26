@@ -9,16 +9,12 @@ import net.vibmc.player.GameMode;
 import net.vibmc.server.VibMC;
 
 import java.util.List;
-import java.util.Random;
 
 /** Applies client block actions to authoritative world/chunk state. */
 public final class BlockInteractionService {
     private static final int[][] FACE_OFFSETS = {
             {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}
     };
-
-    /** Shared source for variable drops; determinism is not needed for loot. */
-    private static final Random RANDOM = new Random();
 
     private BlockInteractionService() {}
 
@@ -88,13 +84,7 @@ public final class BlockInteractionService {
         }
         if (player.getGameModeEnum() == GameMode.CREATIVE) { player.sendInventory(); return; }
         ItemStack held = player.getInventory().getSlot(player.getHeldItemSlot());
-        ItemStack drop = BlockDrops.drop(existing, held, RANDOM);
-        if (!drop.isEmpty()) {
-            net.vibmc.entity.mob.ItemEntity item = new net.vibmc.entity.mob.ItemEntity(world, drop,
-                    x + 0.5, y + 0.5, z + 0.5, player.getUuid());
-            world.addEntity(item);
-            net.vibmc.entity.mob.ItemEntity.spawnToViewers(item);
-        }
+        BlockDrops.spawnDrop(world, x, y, z, existing, held, player.getUuid());
         damageTool(player, held);
         player.addExhaustion(0.005f);
         player.sendInventory();
