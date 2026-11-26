@@ -9,6 +9,9 @@ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerCo
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerDeathCombatEvent;
 import net.kyori.adventure.text.Component;
 import com.github.retrooper.packetevents.protocol.player.User;
+import com.github.retrooper.packetevents.protocol.potion.PotionTypes;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityEffect;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerRemoveEntityEffect;
 import io.netty.channel.Channel;
 import net.vibmc.network.ProtocolState;
 import net.vibmc.network.handler.PacketHandler;
@@ -61,6 +64,7 @@ public class ServerPlayer extends Entity {
     private double lastExhaustionX, lastExhaustionZ;
     private net.vibmc.inventory.WindowSession openWindow;
     private int nextWindowId = 1;
+    private boolean miningHaste;
     private boolean sneaking, sprinting;
     private final java.util.concurrent.atomic.AtomicInteger pendingActions = new java.util.concurrent.atomic.AtomicInteger();
 
@@ -285,6 +289,7 @@ public class ServerPlayer extends Entity {
     @Override
     public void tick() {
         if (!alive || !isInWorld()) return;
+        refreshMiningHaste();
         if (movementGraceTicks > 0) movementGraceTicks--;
         if (portalCooldown > 0) portalCooldown--;
         if (voidDamageCooldown > 0) voidDamageCooldown--;
@@ -537,6 +542,7 @@ public class ServerPlayer extends Entity {
             throw new IllegalArgumentException("held item slot must be between 0 and 8");
         }
         this.heldItemSlot = heldItemSlot;
+        refreshMiningHaste();
     }
 
     public int getFoodLevel() {
@@ -581,6 +587,7 @@ public class ServerPlayer extends Entity {
         flying = allowFlight && data.flying;
         heldItemSlot = Math.max(0, Math.min(8, data.heldItemSlot));
         store.loadSnapshot(data.inventory, data.armor, data.offhand);
+        refreshMiningHaste();
         vitals.reset();
         vitals.setAirSupply(data.airSupply);
         vitals.setExhaustion(data.exhaustion);
@@ -617,6 +624,7 @@ public class ServerPlayer extends Entity {
                         0, inventoryStateId(), empty, ItemStack.EMPTY));
             } catch (Throwable ignored) {}
         }
+        refreshMiningHaste();
     }
 
     /** Drops items or amounts that this player's client cannot represent. */
@@ -626,24 +634,8 @@ public class ServerPlayer extends Entity {
                 : user.getClientVersion());
     }
 
-    private static ItemStack sanitizeForClient(ItemStack stack, com.github.retrooper.packetevents.protocol.player.ClientVersion version) {
-        if (stack == null || stack.isEmpty()) return ItemStack.EMPTY;
-        try {
-            if (stack.getType() == null) return ItemStack.EMPTY;
-            // Check if type exists in client version
-            int id = stack.getType().getId(version);
-            if (id < 0) return ItemStack.EMPTY;
-            int amount = stack.getAmount();
-            if (amount <= 0 || amount > 127) {
-                ItemStack copy = stack.copy();
-                copy.setAmount(1);
-                return copy;
-            }
-            // Ensure NBT/components are safe – if getNBT throws, return copy without NBT
-            return stack.copy();
-        } catch (Throwable t) {
-            return ItemStack.EMPTY;
-        }
+    private static ItemStack sanitizeForClient(ItemStack stack, ClientVersion version) {
+        return net.vibmc.inventory.ClientItems.sanitize(stack, version);
     }
 
     /**
@@ -672,6 +664,23 @@ public class ServerPlayer extends Entity {
     public void setOpenWindow(net.vibmc.inventory.WindowSession window){this.openWindow=window;}
     public ItemStack getCarriedItem(){return store.carried();}
     public void setCarriedItem(ItemStack item){store.setCarried(item);}
+
+    /**
+     * Pickaxes get a permanent Haste V while held. The client owns break animation, so this is
+     * the server-side lever that makes tool mining feel responsive across versions.
+     */
+    public void refreshMiningHaste() {
+        if (user == null) return;
+        boolean wanted = net.vibmc.world.BlockDrops.heldTier(
+                getInventory().getSlot(getHeldItemSlot())) != net.vibmc.world.BlockDrops.Tier.NONE;
+        if (wanted == miningHaste) return;
+        miningHaste = wanted;
+        if (wanted) {
+            send(new WrapperPlayServerEntityEffect(getEntityId(), PotionTypes.HASTE, 4, -1, (byte) 0));
+        } else {
+            send(new WrapperPlayServerRemoveEntityEffect(getEntityId(), PotionTypes.HASTE));
+        }
+    }
 
     public Set<Long> getSentChunks() {
         return sentChunks;

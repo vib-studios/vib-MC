@@ -127,6 +127,7 @@ public final class WindowService {
         } finally {
             confirm(player, windowId, actionNumber);
             refresh(player);
+            player.refreshMiningHaste();
         }
     }
 

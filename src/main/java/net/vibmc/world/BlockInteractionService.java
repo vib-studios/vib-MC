@@ -4,6 +4,7 @@ import net.vibmc.entity.ServerPlayer;
 import com.github.retrooper.packetevents.protocol.item.ItemStack;
 import com.github.retrooper.packetevents.protocol.item.type.ItemType;
 import com.github.retrooper.packetevents.protocol.item.type.ItemTypes;
+import com.github.retrooper.packetevents.protocol.player.ClientVersion;
 import com.github.retrooper.packetevents.protocol.player.InteractionHand;
 import com.github.retrooper.packetevents.protocol.sound.SoundCategory;
 import com.github.retrooper.packetevents.protocol.sound.Sounds;
@@ -116,7 +117,9 @@ public final class BlockInteractionService {
         }
         if (player.getGameModeEnum() == GameMode.CREATIVE) { player.sendInventory(); return; }
         ItemStack held = player.getInventory().getSlot(player.getHeldItemSlot());
-        BlockDrops.spawnDrop(world, x, y, z, existing, held, player.getUuid());
+        ClientVersion version = player.getUser() == null ? ClientVersion.getLatest()
+                : player.getUser().getClientVersion();
+        BlockDrops.spawnDrop(world, x, y, z, existing, held, version, player.getUuid());
         damageTool(player, held);
         player.addExhaustion(0.005f);
         player.sendInventory();

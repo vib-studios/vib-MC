@@ -137,8 +137,8 @@ public final class ItemEntity extends Entity {
     }
 
     private java.util.List<EntityData<?>> metadata(ClientVersion version) {
-        return java.util.Collections.singletonList(
-                new EntityData<>(itemStackIndex(version), EntityDataTypes.ITEMSTACK, stack()));
+        return java.util.Collections.singletonList(new EntityData<>(itemStackIndex(version),
+                EntityDataTypes.ITEMSTACK, net.vibmc.inventory.ClientItems.sanitize(stack, version)));
     }
 
     /** Item entities extend Entity directly, so their stack index follows the base layout. */

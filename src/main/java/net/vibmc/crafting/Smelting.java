@@ -8,14 +8,16 @@ import com.github.retrooper.packetevents.protocol.player.ClientVersion;
 import java.util.HashMap;
 import java.util.Map;
 
-/** Furnace recipes and fuel values. Without these, mined iron and gold ore are dead ends. */
+/** Furnace recipes and fuel values. Both raw metals and their legacy ore drops smelt down. */
 public final class Smelting {
     private static final Map<ItemType, ItemType> RESULTS = new HashMap<>();
     private static final Map<ItemType, Integer> FUELS = new HashMap<>();
 
     static {
         RESULTS.put(ItemTypes.IRON_ORE, ItemTypes.IRON_INGOT);
+        RESULTS.put(ItemTypes.RAW_IRON, ItemTypes.IRON_INGOT);
         RESULTS.put(ItemTypes.GOLD_ORE, ItemTypes.GOLD_INGOT);
+        RESULTS.put(ItemTypes.RAW_GOLD, ItemTypes.GOLD_INGOT);
         RESULTS.put(ItemTypes.SAND, ItemTypes.GLASS);
         RESULTS.put(ItemTypes.COBBLESTONE, ItemTypes.STONE);
         RESULTS.put(ItemTypes.POTATO, ItemTypes.BAKED_POTATO);

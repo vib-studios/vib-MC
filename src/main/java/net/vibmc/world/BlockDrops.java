@@ -19,8 +19,8 @@ import java.util.UUID;
  *
  * Player mining honours tool tiers. Blocks destroyed by an explosion, decay, or a block update
  * ignore tiers and drop as visible item entities so no destruction silently eats the loot.
- * The tables follow 1.12.2 semantics: stone yields cobblestone, ores that need smelting drop
- * themselves, and ores that do not drop their material.
+ * Stone yields cobblestone and ore drops follow modern semantics: iron ore yields raw iron for
+ * 1.17+ clients, while older clients receive the ore block instead (see {@code ClientItems}).
  */
 public final class BlockDrops {
     /** Mining tiers, ordered. A block is only harvestable by a tool at or above its tier. */
@@ -104,10 +104,16 @@ public final class BlockDrops {
         return heldTier(held).ordinal() >= requiredTier(block).ordinal();
     }
 
-    /** The stack a player earns by mining {@code block} with {@code held}. */
+    /** The stack a modern client earns by mining {@code block} with {@code held}. */
     public static ItemStack drop(WrappedBlockState block, ItemStack held, Random random) {
+        return drop(block, held, ClientVersion.getLatest(), random);
+    }
+
+    /** The stack a specific client earns by mining {@code block} with {@code held}. */
+    public static ItemStack drop(WrappedBlockState block, ItemStack held, ClientVersion version,
+                                 Random random) {
         if (!canHarvest(block, held)) return ItemStack.EMPTY;
-        return dropIgnoringTool(block, random);
+        return dropIgnoringTool(block, version, random);
     }
 
     /**
@@ -115,10 +121,11 @@ public final class BlockDrops {
      * decay do not care about tool tiers, so stone still drops cobblestone without a pickaxe.
      */
     public static ItemStack destroyDrop(WrappedBlockState block, Random random) {
-        return dropIgnoringTool(block, random);
+        return dropIgnoringTool(block, ClientVersion.getLatest(), random);
     }
 
-    private static ItemStack dropIgnoringTool(WrappedBlockState block, Random random) {
+    private static ItemStack dropIgnoringTool(WrappedBlockState block, ClientVersion version,
+                                              Random random) {
         if (block == null || Blocks.same(block, Blocks.AIR) || Blocks.isFluid(block)) return ItemStack.EMPTY;
         Random source = random != null ? random : DROP_RANDOM;
         // Leaves are the only food source in a world with no farming or mobs, so they drop
@@ -131,6 +138,10 @@ public final class BlockDrops {
         }
         ItemType type = DROPS.get(block.getType());
         if (type == null) type = itemFor(block.getType());
+        if (block.getType() == StateTypes.IRON_ORE) {
+            boolean modern = version != null && version.isNewerThanOrEquals(ClientVersion.V_1_17);
+            type = modern ? ItemTypes.RAW_IRON : ItemTypes.IRON_ORE;
+        }
         if (type == null || type == ItemTypes.AIR) return ItemStack.EMPTY;
         int amount = 1;
         int[] range = DROP_AMOUNTS.get(block.getType());
@@ -146,8 +157,15 @@ public final class BlockDrops {
      */
     public static void spawnDrop(World world, int x, int y, int z, WrappedBlockState block,
                                  ItemStack held, UUID owner) {
+        spawnDrop(world, x, y, z, block, held, ClientVersion.getLatest(), owner);
+    }
+
+    /** Spawns a drop tailored to the client that broke the block. */
+    public static void spawnDrop(World world, int x, int y, int z, WrappedBlockState block,
+                                 ItemStack held, ClientVersion version, UUID owner) {
         if (world == null) return;
-        ItemStack drop = held == null ? destroyDrop(block, DROP_RANDOM) : drop(block, held, DROP_RANDOM);
+        ItemStack drop = held == null ? destroyDrop(block, DROP_RANDOM)
+                : drop(block, held, version, DROP_RANDOM);
         if (drop.isEmpty()) return;
         ItemEntity item = new ItemEntity(world, drop, x + 0.5, y + 0.5, z + 0.5, owner);
         world.addEntity(item);

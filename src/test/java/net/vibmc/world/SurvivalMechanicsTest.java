@@ -46,9 +46,13 @@ class SurvivalMechanicsTest {
                 "a stone pickaxe cannot harvest diamond");
         assertEquals(ItemTypes.DIAMOND,
                 BlockDrops.drop(Blocks.DIAMOND_ORE, stack(ItemTypes.IRON_PICKAXE), RANDOM).getType());
-        assertEquals(ItemTypes.IRON_ORE,
+        assertEquals(ItemTypes.RAW_IRON,
                 BlockDrops.drop(Blocks.IRON_ORE, stack(ItemTypes.STONE_PICKAXE), RANDOM).getType(),
-                "iron ore drops itself, to be smelted");
+                "modern clients get raw iron from iron ore");
+        assertEquals(ItemTypes.IRON_ORE,
+                BlockDrops.drop(Blocks.IRON_ORE, stack(ItemTypes.STONE_PICKAXE),
+                        ClientVersion.V_1_12_2, RANDOM).getType(),
+                "legacy clients still receive the ore block they can smelt");
         assertEquals(ItemTypes.COAL,
                 BlockDrops.drop(Blocks.COAL_ORE, stack(ItemTypes.WOODEN_PICKAXE), RANDOM).getType());
     }
