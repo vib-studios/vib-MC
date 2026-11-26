@@ -54,6 +54,11 @@ public final class PacketEventsTags {
         registries.put(ResourceLocation.minecraft("entity_type"), new ArrayList<>());
         registries.put(ResourceLocation.minecraft("game_event"), new ArrayList<>());
 
+        // Tags are never sourced from the built-in data pack: the Update Tags packet must carry
+        // every tag the client needs. Mining in particular resolves tool rules through block
+        // tags, so omitting these makes every pickaxe useless and marks correct tools as invalid.
+        addMiningTags(registries, version);
+
         if (version.isNewerThanOrEquals(ClientVersion.V_1_21_2)) {
             // Resolve block/item/entity_type tags that are actually referenced, using getByName (no reflection)
             for (ResourceLocation tag : referencedTags) {
@@ -231,6 +236,53 @@ public final class PacketEventsTags {
             result.put(entry.getKey(), Collections.unmodifiableList(entry.getValue()));
         }
         return Collections.unmodifiableMap(result);
+    }
+
+    /**
+     * Vanilla mining tags. Tool components and the client's break-speed calculation resolve their
+     * rules through these block tags; without them no tool can harvest or speed up any block.
+     */
+    private static void addMiningTags(Map<ResourceLocation, List<WrapperPlayServerTags.Tag>> registries,
+                                      ClientVersion version) {
+        String[] blockTags = {
+                "mineable/pickaxe", "mineable/axe", "mineable/shovel", "mineable/hoe",
+                "needs_stone_tool", "needs_iron_tool", "needs_diamond_tool",
+                "incorrect_for_wooden_tool", "incorrect_for_stone_tool", "incorrect_for_iron_tool",
+                "incorrect_for_copper_tool", "incorrect_for_gold_tool", "incorrect_for_diamond_tool",
+                "incorrect_for_netherite_tool",
+                "sword_instantly_mines", "shears_minor_breaking_speed"
+        };
+        for (String name : blockTags) {
+            com.github.retrooper.packetevents.protocol.world.states.defaulttags.BlockTags tag =
+                    com.github.retrooper.packetevents.protocol.world.states.defaulttags.BlockTags.getByName(name);
+            if (tag == null) continue;
+            List<Integer> ids = new ArrayList<>();
+            for (StateType state : tag.getStates()) {
+                int id = state.getMapped().getId(version);
+                if (id >= 0) ids.add(id);
+            }
+            addOrReplace(registries.get(ResourceLocation.minecraft("block")),
+                    new WrapperPlayServerTags.Tag("minecraft:" + name, ids));
+        }
+
+        String[] itemTags = {
+                "pickaxes", "axes", "shovels", "hoes", "swords",
+                "stone_tool_materials", "iron_tool_materials", "diamond_tool_materials",
+                "netherite_tool_materials", "enchantable/mining", "enchantable/mining_loot",
+                "breaks_decorated_pots"
+        };
+        for (String name : itemTags) {
+            com.github.retrooper.packetevents.protocol.world.states.defaulttags.ItemTags tag =
+                    com.github.retrooper.packetevents.protocol.world.states.defaulttags.ItemTags.WOOL.getByName(name);
+            if (tag == null) continue;
+            List<Integer> ids = new ArrayList<>();
+            for (ItemType item : tag.getStates()) {
+                int id = item.getId(version);
+                if (id >= 0) ids.add(id);
+            }
+            addOrReplace(registries.get(ResourceLocation.minecraft("item")),
+                    new WrapperPlayServerTags.Tag("minecraft:" + name, ids));
+        }
     }
 
     private static void addBannerPatternTag(List<WrapperPlayServerTags.Tag> tags, ClientVersion version,

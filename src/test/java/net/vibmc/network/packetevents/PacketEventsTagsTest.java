@@ -109,6 +109,41 @@ class PacketEventsTagsTest {
         assertNull(oldRegistries.get(new ResourceLocation("minecraft:block_transformer")));
     }
 
+    @Test
+    void miningTagsReachEveryTaggedClient(){
+        for(ClientVersion version:new ClientVersion[]{ClientVersion.V_1_13,ClientVersion.V_1_20,
+                ClientVersion.V_1_21_5,ClientVersion.V_26_3}){
+            Map<ResourceLocation,List<WrapperPlayServerTags.Tag>> registries=
+                    PacketEventsTags.tagMap(version,net.vibmc.registry.RegistryDataCodec.referencedTags(version),
+                            net.vibmc.registry.RegistryDataCodec.referencedTagsByRegistry(version));
+            WrapperPlayServerTags.Tag pickaxe=find(registries.get(ResourceLocation.minecraft("block")),
+                    "minecraft:mineable/pickaxe");
+            assertNotNull(pickaxe,version.toString());
+            assertFalse(pickaxe.getValues().isEmpty(),version.toString());
+            WrapperPlayServerTags.Tag stone=find(registries.get(ResourceLocation.minecraft("block")),
+                    "minecraft:needs_stone_tool");
+            assertNotNull(stone,version.toString());
+            assertFalse(stone.getValues().isEmpty(),version.toString());
+            WrapperPlayServerTags.Tag pickaxes=find(registries.get(ResourceLocation.minecraft("item")),
+                    "minecraft:pickaxes");
+            assertNotNull(pickaxes,version.toString());
+            assertFalse(pickaxes.getValues().isEmpty(),version.toString());
+        }
+    }
+
+    @Test
+    void miningTagsSerializeForModernClients(){
+        ClientVersion version=ClientVersion.V_26_3;
+        WrapperPlayServerTags packet=PacketEventsTags.create(version);
+        io.netty.buffer.ByteBuf buffer=io.netty.buffer.Unpooled.buffer();
+        packet.setClientVersion(version);
+        packet.setServerVersion(com.github.retrooper.packetevents.manager.server.ServerVersion.V_26_3);
+        packet.setBuffer(buffer);
+        packet.write();
+        assertTrue(buffer.readableBytes()>0);
+        buffer.release();
+    }
+
     private static WrapperPlayServerTags.Tag find(List<WrapperPlayServerTags.Tag> tags,String name){
         if(tags!=null)for(WrapperPlayServerTags.Tag tag:tags)if(name.equals(tag.getName()))return tag;
         return null;
