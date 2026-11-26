@@ -57,11 +57,14 @@ class PlayerDataStorageTest {
     }
 
     @Test
-    void rejectsCorruptData() throws Exception {
+    void discardsCorruptDataInsteadOfLoadingIt() throws Exception {
         PlayerDataStorage storage = new PlayerDataStorage(temporaryDirectory.resolve("playerdata"));
         UUID uuid = UUID.randomUUID();
         Files.createDirectories(storage.directory());
-        Files.write(storage.directory().resolve(uuid + ".dat"), new byte[]{1, 2, 3});
-        assertThrows(java.io.IOException.class, () -> storage.read(uuid));
+        Path file = storage.directory().resolve(uuid + ".dat");
+        Files.write(file, new byte[]{1, 2, 3});
+
+        assertFalse(storage.read(uuid).isPresent());
+        assertFalse(Files.exists(file), "an unreadable player file is deleted, not migrated");
     }
 }

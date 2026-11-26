@@ -5,6 +5,7 @@ import net.vibmc.entity.Entity;
 import net.vibmc.entity.mob.ItemEntity;
 import net.vibmc.entity.mob.Mob;
 import net.vibmc.entity.mob.MobType;
+import net.vibmc.inventory.InventoryCodec;
 import net.vibmc.world.World;
 
 import java.io.BufferedInputStream;
@@ -46,10 +47,11 @@ import java.util.zip.GZIPOutputStream;
 public class WorldStorage {
     private static final int LEVEL_MAGIC = 0x56424C56;  // "VBLV"
     private static final int CONTAINER_MAGIC = 0x56424354;  // "VBCT"
-    /** Version 2 appends crafting-table grids after the furnace records. */
-    private static final int CONTAINER_VERSION = 2;
+    /** Version 1 is the shared InventoryCodec layout: chests, furnaces and workbenches. */
+    private static final int CONTAINER_VERSION = InventoryCodec.VERSION;
     private static final int ENTITY_MAGIC = 0x5642454E;  // "VBEN"
-    private static final int ENTITY_VERSION = 1;
+    /** Version 2 uses the shared InventoryCodec stack format for dropped items. */
+    private static final int ENTITY_VERSION = 2;
     private static final byte MOB_ENTITY = 1;
     private static final byte ITEM_ENTITY = 2;
     /** Guards against a corrupt file claiming an absurd number of containers. */
@@ -162,30 +164,25 @@ public class WorldStorage {
         try {
             try (DataOutputStream output = new DataOutputStream(new BufferedOutputStream(
                     new GZIPOutputStream(Files.newOutputStream(temporary))))) {
-                output.writeInt(CONTAINER_MAGIC);
-                output.writeInt(CONTAINER_VERSION);
+                InventoryCodec.writeHeader(output, CONTAINER_MAGIC);
                 output.writeInt(chests.size());
                 for (java.util.Map.Entry<Long, net.vibmc.inventory.Inventory> entry : chests.entrySet()) {
                     output.writeLong(entry.getKey());
-                    writeSlots(output, entry.getValue().getSlots());
+                    InventoryCodec.writeSlots(output, entry.getValue().getSlots());
                 }
                 output.writeInt(furnaces.size());
                 for (java.util.Map.Entry<Long, net.vibmc.world.Furnace> entry : furnaces.entrySet()) {
                     net.vibmc.world.Furnace furnace = entry.getValue();
                     output.writeLong(entry.getKey());
-                    writeSlots(output, furnace.slots().getSlots());
+                    InventoryCodec.writeSlots(output, furnace.slots().getSlots());
                     output.writeInt(furnace.burnTime());
                     output.writeInt(furnace.burnTimeTotal());
                     output.writeInt(furnace.cookTime());
                 }
                 output.writeInt(tables.size());
                 for (java.util.Map.Entry<Long, net.vibmc.crafting.CraftingGrid> entry : tables.entrySet()) {
-                    net.vibmc.crafting.CraftingGrid grid = entry.getValue();
-                    com.github.retrooper.packetevents.protocol.item.ItemStack[] slots =
-                            new com.github.retrooper.packetevents.protocol.item.ItemStack[grid.size()];
-                    for (int slot = 0; slot < slots.length; slot++) slots[slot] = grid.getSlot(slot);
                     output.writeLong(entry.getKey());
-                    writeSlots(output, slots);
+                    InventoryCodec.writeSlots(output, gridSlots(entry.getValue()));
                 }
             }
             move(temporary, target);
@@ -196,21 +193,19 @@ public class WorldStorage {
 
     public void readContainers(net.vibmc.world.BlockEntities entities) throws IOException {
         Path source = worldDir.resolve("containers.dat");
-        if (!Files.exists(source)) return;
+        if (!Files.isRegularFile(source)) return;
         if (Files.size(source) > MAX_CONTAINER_FILE_BYTES) {
             throw new IOException("containers.dat exceeds size limit");
         }
         try (DataInputStream input = new DataInputStream(new BufferedInputStream(
                 new GZIPInputStream(Files.newInputStream(source))))) {
-            if (input.readInt() != CONTAINER_MAGIC) throw new IOException("invalid container magic");
-            int version = input.readInt();
-            if (version < 1 || version > CONTAINER_VERSION) {
-                throw new IOException("unsupported container version " + version);
+            if (!InventoryCodec.readHeader(input, CONTAINER_MAGIC)) {
+                throw new IOException("unsupported container version");
             }
             int chestCount = readCount(input, MAX_CONTAINERS, "container");
             for (int index = 0; index < chestCount; index++) {
                 long position = input.readLong();
-                com.github.retrooper.packetevents.protocol.item.ItemStack[] slots = readSlots(input);
+                ItemStack[] slots = InventoryCodec.readSlots(input);
                 if (slots.length > MAX_CONTAINER_SLOTS) {
                     throw new IOException("invalid container slot count " + slots.length);
                 }
@@ -219,14 +214,12 @@ public class WorldStorage {
                         net.vibmc.world.BlockEntities.unpackY(position),
                         net.vibmc.world.BlockEntities.unpackZ(position),
                         "Chest", Math.max(1, slots.length));
-                for (int slot = 0; slot < slots.length && slot < chest.getSize(); slot++) {
-                    chest.setSlot(slot, slots[slot]);
-                }
+                chest.load(slots);
             }
             int furnaceCount = readCount(input, MAX_CONTAINERS, "furnace");
             for (int index = 0; index < furnaceCount; index++) {
                 long position = input.readLong();
-                com.github.retrooper.packetevents.protocol.item.ItemStack[] slots = readSlots(input);
+                ItemStack[] slots = InventoryCodec.readSlots(input);
                 if (slots.length > MAX_CONTAINER_SLOTS) {
                     throw new IOException("invalid container slot count " + slots.length);
                 }
@@ -234,9 +227,7 @@ public class WorldStorage {
                         net.vibmc.world.BlockEntities.unpackX(position),
                         net.vibmc.world.BlockEntities.unpackY(position),
                         net.vibmc.world.BlockEntities.unpackZ(position));
-                for (int slot = 0; slot < slots.length && slot < furnace.slots().getSize(); slot++) {
-                    furnace.slots().setSlot(slot, slots[slot]);
-                }
+                furnace.slots().load(slots);
                 int burnTime = input.readInt();
                 int burnTimeTotal = input.readInt();
                 int cookTime = input.readInt();
@@ -256,21 +247,35 @@ public class WorldStorage {
             } catch (IOException e) {
                 if (e.getMessage() != null && e.getMessage().contains("trailing")) throw e;
             }
-            if (version >= 2) {
-                int tableCount = readCount(input, MAX_CONTAINERS, "crafting table");
-                for (int index = 0; index < tableCount; index++) {
-                    long position = input.readLong();
-                    com.github.retrooper.packetevents.protocol.item.ItemStack[] slots = readSlots(input);
-                    net.vibmc.crafting.CraftingGrid grid = entities.craftingTable(
-                            net.vibmc.world.BlockEntities.unpackX(position),
-                            net.vibmc.world.BlockEntities.unpackY(position),
-                            net.vibmc.world.BlockEntities.unpackZ(position));
-                    for (int slot = 0; slot < slots.length && slot < grid.size(); slot++) {
-                        grid.setSlot(slot, slots[slot]);
-                    }
+            }
+            int tableCount = readCount(input, MAX_CONTAINERS, "crafting table");
+            for (int index = 0; index < tableCount; index++) {
+                long position = input.readLong();
+                ItemStack[] slots = InventoryCodec.readSlots(input);
+                net.vibmc.crafting.CraftingGrid grid = entities.craftingTable(
+                        net.vibmc.world.BlockEntities.unpackX(position),
+                        net.vibmc.world.BlockEntities.unpackY(position),
+                        net.vibmc.world.BlockEntities.unpackZ(position));
+                for (int slot = 0; slot < slots.length && slot < grid.size(); slot++) {
+                    grid.setSlot(slot, slots[slot]);
                 }
             }
+            if (input.read() != -1) throw new IOException("trailing bytes in container data");
+        } catch (IOException | RuntimeException error) {
+            // A container file from an older format is not worth migrating. Discard it so the
+            // world can start cleanly instead of failing every login.
+            try {
+                Files.deleteIfExists(source);
+            } catch (IOException ignored) {
+                // Nothing else can be done if the file is not writable.
+            }
         }
+    }
+
+    private static ItemStack[] gridSlots(net.vibmc.crafting.CraftingGrid grid) {
+        ItemStack[] slots = new ItemStack[grid.size()];
+        for (int slot = 0; slot < slots.length; slot++) slots[slot] = grid.getSlot(slot);
+        return slots;
     }
 
     /**
@@ -315,7 +320,7 @@ public class WorldStorage {
                     } else {
                         ItemEntity item = (ItemEntity) entity;
                         output.writeByte(ITEM_ENTITY);
-                        net.vibmc.inventory.ItemCodec.writeItem(output, item.stack());
+                        InventoryCodec.writeStack(output, item.stack());
                         output.writeBoolean(item.owner() != null);
                         if (item.owner() != null) writeUuid(output, item.owner());
                         output.writeInt(item.age());
@@ -367,7 +372,7 @@ public class WorldStorage {
                     mob.restoreState(health, onGround, onFire, fuse, homeX, homeY, homeZ, provoked);
                     restored.add(mob);
                 } else if (kind == ITEM_ENTITY) {
-                    ItemStack stack = net.vibmc.inventory.ItemCodec.readItem(input);
+                    ItemStack stack = InventoryCodec.readStack(input);
                     UUID owner = input.readBoolean() ? readUuid(input) : null;
                     int age = readCount(input, MAX_ITEM_AGE, "item age");
                     ItemEntity item = new ItemEntity(world, stack, x, y, z, owner);
@@ -410,23 +415,6 @@ public class WorldStorage {
         float value = input.readFloat();
         if (!Float.isFinite(value)) throw new IOException("invalid " + label + " " + value);
         return value;
-    }
-
-    private static void writeSlots(DataOutputStream output,
-                                   com.github.retrooper.packetevents.protocol.item.ItemStack[] slots) throws IOException {
-        output.writeInt(slots.length);
-        for (com.github.retrooper.packetevents.protocol.item.ItemStack item : slots) {
-            net.vibmc.inventory.ItemCodec.writeItem(output, item);
-        }
-    }
-
-    private static com.github.retrooper.packetevents.protocol.item.ItemStack[] readSlots(
-            DataInputStream input) throws IOException {
-        int size = readCount(input, MAX_CONTAINER_SLOTS, "container slot");
-        com.github.retrooper.packetevents.protocol.item.ItemStack[] slots =
-                new com.github.retrooper.packetevents.protocol.item.ItemStack[size];
-        for (int slot = 0; slot < size; slot++) slots[slot] = net.vibmc.inventory.ItemCodec.readItem(input);
-        return slots;
     }
 
     private static int readCount(DataInputStream input, int limit, String label) throws IOException {
@@ -486,9 +474,14 @@ public class WorldStorage {
                 throw ex;
             }
             com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState[] blocks = new com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState[BLOCKS_PER_CHUNK];
+            // Block snapshots use the stable 1.12.2 global-id space from Blocks, independent of
+            // the PacketEvents baseline used for client packet encoding.
+            com.github.retrooper.packetevents.protocol.player.ClientVersion storageVersion =
+                    com.github.retrooper.packetevents.protocol.player.ClientVersion.V_1_12_2;
             for (int i = 0; i < BLOCKS_PER_CHUNK; i++) {
                 int globalId = in.readInt();
-                com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState state = com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState.getByGlobalId(globalId);
+                com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState state =
+                        com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState.getByGlobalId(storageVersion, globalId);
                 if (state == null) {
                     IOException ex = new IOException("invalid block state id " + globalId + " at index " + i);
                     quarantineCorruptChunk(path, chunkX, chunkZ, ex);
@@ -499,7 +492,6 @@ public class WorldStorage {
             // Reject unexpected trailing data
             try {
                 if (in.available() > 0) {
-                    // Some streams may not support available meaningfully; also try to detect
                     int b = in.read();
                     if (b != -1) {
                         IOException ex = new IOException("unexpected trailing data in chunk file");
@@ -509,7 +501,7 @@ public class WorldStorage {
                 }
             } catch (IOException e) {
                 if (e.getMessage() != null && e.getMessage().contains("trailing")) throw e;
-                // ignore other availability issues
+            }
             }
             return blocks;
         } catch (IOException e) {

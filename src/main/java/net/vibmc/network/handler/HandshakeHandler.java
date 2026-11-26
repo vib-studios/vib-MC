@@ -51,8 +51,10 @@ public final class HandshakeHandler implements PacketHandler {
             return;
         }
         VibMC.getInstance().getLogger().info(
-                "Accepting login protocol %d; PacketEvents client=%s/%d, native server=1.12.2/340",
-                protocol, activeVersion.getReleaseName(), activeVersion.getProtocolVersion());
+                "Accepting login protocol %d; PacketEvents client=%s/%d, baseline=%s/%d",
+                protocol, activeVersion.getReleaseName(), activeVersion.getProtocolVersion(),
+                net.vibmc.network.packetevents.PacketEventsRuntime.SERVER_VERSION.getReleaseName(),
+                net.vibmc.network.packetevents.PacketEventsRuntime.SERVER_VERSION.getProtocolVersion());
 
         ServerConfig config = VibMC.getInstance().getConfig();
         if (config.useLegacyProxyForwarding()) {

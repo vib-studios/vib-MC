@@ -6,35 +6,47 @@ import net.vibmc.crafting.CraftingGrid;
 import net.vibmc.world.Furnace;
 
 /**
- * An open container window. Slot indices follow the vanilla layout for the window type: the
- * container's own slots come first, then the player's main inventory, then their hotbar.
+ * One open container window.
+ *
+ * <p>Layout is derived from the menu, never from the PacketEvents server version. Container
+ * windows consist of {@code topSize} menu slots followed by the player's 27 main-inventory slots
+ * and 9 hotbar slots. The offhand and the personal 2x2 crafting grid are only present in the
+ * player's own window (id 0), so they are deliberately excluded here.</p>
  */
 public final class WindowSession {
     public enum Type {
-        CRAFTING_TABLE("minecraft:crafting_table", "Crafting", 10, 0),
-        CHEST("minecraft:chest", "Chest", 27, 27),
-        FURNACE("minecraft:furnace", "Furnace", 3, 0);
+        CRAFTING_TABLE("minecraft:crafting_table", 0, 11, "Crafting", 10),
+        CHEST("minecraft:chest", 27, 2, "Chest", 27),
+        FURNACE("minecraft:furnace", 0, 13, "Furnace", 3);
 
         private final String legacyId;
+        private final int legacySlots;
+        private final int modernId;
         private final String title;
         private final int topSize;
-        private final int legacySlotCount;
 
-        Type(String legacyId, String title, int topSize, int legacySlotCount) {
+        Type(String legacyId, int legacySlots, int modernId, String title, int topSize) {
             this.legacyId = legacyId;
+            this.legacySlots = legacySlots;
+            this.modernId = modernId;
             this.title = title;
             this.topSize = topSize;
-            this.legacySlotCount = legacySlotCount;
         }
 
-        public String legacyId() { return legacyId; }
+        public String legacyId() {
+            return legacyId;
+        }
+
+        public int legacySlots() {
+            return legacySlots;
+        }
 
         /**
          * Menu registry id sent in Open Screen. Minecraft inserted crafter_3x3 into the menu
          * registry in 1.20.3, shifting crafting/furnace up by one.
          */
         public int modernType(ClientVersion version) {
-            boolean crafter = version.isNewerThanOrEquals(ClientVersion.V_1_20_3);
+            boolean crafter = version != null && version.isNewerThanOrEquals(ClientVersion.V_1_20_3);
             switch (this) {
                 case CRAFTING_TABLE: return crafter ? 12 : 11;
                 case CHEST: return 2;
@@ -43,11 +55,14 @@ public final class WindowSession {
             }
         }
 
-        public String title() { return title; }
-        /** Slots belonging to the container itself, before the player's inventory. */
-        public int topSize() { return topSize; }
-        /** Legacy Open Window slot count: zero for every non-storage container. */
-        public int legacySlotCount() { return legacySlotCount; }
+        public String title() {
+            return title;
+        }
+
+        /** Menu-owned slots before the player inventory. */
+        public int topSize() {
+            return topSize;
+        }
     }
 
     private final int windowId;
@@ -64,14 +79,31 @@ public final class WindowSession {
         this.blockPosition = blockPosition;
     }
 
-    public int windowId() { return windowId; }
-    public Type type() { return type; }
-    public Inventory container() { return container; }
-    public CraftingGrid grid() { return grid; }
-    public long blockPosition() { return blockPosition; }
-    public int size() { return type.topSize() + 36; }
+    public int windowId() {
+        return windowId;
+    }
 
-    /** True for a crafting or smelting output, which can be taken from but never placed into. */
+    public Type type() {
+        return type;
+    }
+
+    public Inventory container() {
+        return container;
+    }
+
+    public CraftingGrid grid() {
+        return grid;
+    }
+
+    public long blockPosition() {
+        return blockPosition;
+    }
+
+    /** Total slots sent in Window Items for this menu. */
+    public int size() {
+        return type.topSize() + 36;
+    }
+
     public boolean isResultSlot(int slot) {
         if (type == Type.CRAFTING_TABLE) return slot == 0;
         if (type == Type.FURNACE) return slot == Furnace.OUTPUT;
