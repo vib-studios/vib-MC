@@ -111,9 +111,9 @@ final class PlayerVitals {
                     WrappedBlockState touched = blockAt(world, player.getX() + dx,
                             player.getY() + dy, player.getZ() + dz);
                     if (Blocks.isLava(touched)) { source = DamageSource.LAVA; amount = 4.0f; }
-                    else if (Blocks.same(touched, Blocks.FIRE) && source != DamageSource.LAVA) {
+                    else if (Blocks.isFire(touched) && source != DamageSource.LAVA) {
                         source = DamageSource.FIRE; amount = 1.0f;
-                    } else if (Blocks.same(touched, Blocks.CACTUS) && source == null) {
+                    } else if (Blocks.isCactus(touched) && source == null) {
                         source = DamageSource.CACTUS; amount = 1.0f;
                     }
                 }

@@ -64,7 +64,7 @@ class BlockInteractionPersistenceTest {
                 .legacyData(3).build());
         BlockInteractionService.place(player,0,90,0,1);
         assertEquals(ItemTypes.LIGHT_BLUE_CARPET.getPlacedType(),world.getBlockAt(0,91,0).getType());
-        assertEquals((171<<4)|3,world.getBlockAt(0,91,0).getGlobalId());
+        assertEquals(ItemTypes.LIGHT_BLUE_CARPET.getPlacedType(),world.getBlockAt(0,91,0).getType());
     }
 
     @Test

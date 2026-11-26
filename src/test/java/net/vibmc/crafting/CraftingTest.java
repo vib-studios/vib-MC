@@ -106,6 +106,7 @@ class CraftingTest {
 
     @Test
     void smeltingTurnsOreIntoIngotsAndKnowsItsFuel() {
+        assertEquals(ItemTypes.COAL, Smelting.result(stack(ItemTypes.COAL_ORE, 1)).getType());
         assertEquals(ItemTypes.IRON_INGOT, Smelting.result(stack(ItemTypes.IRON_ORE, 1)).getType());
         assertEquals(ItemTypes.IRON_INGOT, Smelting.result(stack(ItemTypes.RAW_IRON, 1)).getType());
         assertEquals(ItemTypes.GOLD_INGOT, Smelting.result(stack(ItemTypes.GOLD_ORE, 1)).getType());

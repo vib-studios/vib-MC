@@ -62,7 +62,8 @@ public class WorldStorage {
     private static final int MAX_ITEM_AGE = 6000;
     private static final int MAX_FUSE_TICKS = 30;
     private static final int CHUNK_MAGIC = 0x5642434B;  // "VBCK"
-    private static final int FORMAT_VERSION = 2;
+    /** Version 3 stores states in the latest PacketEvents registry, not the 1.12.2 space. */
+    private static final int FORMAT_VERSION = 3;
 
     /** 16 x 16 x 256, matching WorldChunk's block array. */
     private static final int BLOCKS_PER_CHUNK = 16 * 16 * 256;
@@ -474,10 +475,10 @@ public class WorldStorage {
                 throw ex;
             }
             com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState[] blocks = new com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState[BLOCKS_PER_CHUNK];
-            // Block snapshots use the stable 1.12.2 global-id space from Blocks, independent of
-            // the PacketEvents baseline used for client packet encoding.
+            // Block snapshots use the same latest registry as authoritative states; client
+            // encoding maps those states down per viewer in PacketEventsStateMappings.
             com.github.retrooper.packetevents.protocol.player.ClientVersion storageVersion =
-                    com.github.retrooper.packetevents.protocol.player.ClientVersion.V_1_12_2;
+                    net.vibmc.network.packetevents.PacketEventsStateMappings.STATE_VERSION;
             for (int i = 0; i < BLOCKS_PER_CHUNK; i++) {
                 int globalId = in.readInt();
                 com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState state =

@@ -452,7 +452,32 @@ public class PlayerManager {
     }
 
     private void sendEntityTeleport(User user, ServerPlayer player) {
-        send(user,new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityTeleport(player.getEntityId(),location(player),player.isOnGround()));
+        send(user, absoluteMovePacket(user, player));
+    }
+
+    /**
+     * 1.21.2+ clients do not reset their relative-move baseline on the legacy teleport packet.
+     * Position sync does, so every absolute teleport has to use the version-appropriate packet.
+     */
+    private static com.github.retrooper.packetevents.wrapper.PacketWrapper<?> absoluteMovePacket(
+            User user, ServerPlayer player) {
+        ClientVersion version = user.getClientVersion();
+        Vector3d position = new Vector3d(player.getX(), player.getY(), player.getZ());
+        if (version.isNewerThanOrEquals(ClientVersion.V_26_3)) {
+            return new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityPositionSync(
+                    player.getEntityId(),
+                    new com.github.retrooper.packetevents.protocol.vector.positionpath.LinearPositionPath(position),
+                    player.getYaw(), player.getPitch(), player.isOnGround());
+        }
+        if (version.isNewerThanOrEquals(ClientVersion.V_1_21_2)) {
+            return new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityPositionSync(
+                    player.getEntityId(),
+                    new com.github.retrooper.packetevents.protocol.entity.EntityPositionData(
+                            position, Vector3d.zero(), player.getYaw(), player.getPitch()),
+                    player.isOnGround());
+        }
+        return new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityTeleport(
+                player.getEntityId(), location(player), player.isOnGround());
     }
 
     private void sendEntityHeadLook(User user, ServerPlayer player) {

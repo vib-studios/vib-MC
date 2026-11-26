@@ -1,21 +1,29 @@
 package net.vibmc.world;
 
 import com.github.retrooper.packetevents.protocol.player.ClientVersion;
+import com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState;
+import com.github.retrooper.packetevents.protocol.world.states.enums.Half;
+import com.github.retrooper.packetevents.protocol.world.states.enums.Hinge;
+import com.github.retrooper.packetevents.protocol.world.states.type.StateTypes;
 import net.vibmc.network.packetevents.PacketEventsChunkAdapter;
 import net.vibmc.network.packetevents.PacketEventsStateMappings;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PacketEventsStateIdTest {
     @Test
     void legacyStateIdsAreSelected() {
-        assertEquals(0, Blocks.AIR.getGlobalId());
-        assertEquals(16, Blocks.STONE.getGlobalId());
-        assertEquals(121 << 4, Blocks.END_STONE.getGlobalId());
-        assertEquals(2 << 4, Blocks.GRASS.getGlobalId());
-        assertEquals(58 << 4, Blocks.CRAFTING_TABLE.getGlobalId());
-        assertEquals(61 << 4, Blocks.FURNACE.getGlobalId());
+        com.github.retrooper.packetevents.protocol.player.ClientVersion legacy=
+                com.github.retrooper.packetevents.protocol.player.ClientVersion.V_1_12_2;
+        assertEquals(0, PacketEventsStateMappings.id(Blocks.AIR, legacy));
+        assertEquals(16, PacketEventsStateMappings.id(Blocks.STONE, legacy));
+        assertEquals(121 << 4, PacketEventsStateMappings.id(Blocks.END_STONE, legacy));
+        assertEquals(2 << 4, PacketEventsStateMappings.id(Blocks.GRASS, legacy));
+        assertEquals(58 << 4, PacketEventsStateMappings.id(Blocks.CRAFTING_TABLE, legacy));
+        assertEquals(61 << 4, PacketEventsStateMappings.id(Blocks.FURNACE, legacy));
     }
 
     @Test
@@ -37,8 +45,39 @@ class PacketEventsStateIdTest {
                         com.github.retrooper.packetevents.protocol.world.states.type.StateTypes.FURNACE).getGlobalId());
         assertEquals(9,PacketEventsStateMappings.id(Blocks.GRASS,ClientVersion.V_1_13));
         assertEquals(3050,PacketEventsStateMappings.id(Blocks.CRAFTING_TABLE,ClientVersion.V_1_13));
-        assertEquals(Blocks.CRAFTING_TABLE.getGlobalId(),
+        assertEquals(58 << 4,
                 PacketEventsStateMappings.id(Blocks.CRAFTING_TABLE,ClientVersion.V_1_12_2));
+    }
+
+    @Test
+    void upperDoorHalvesSurviveLegacyAndModernMapping() {
+        WrappedBlockState upper = Blocks.DOOR.clone();
+        upper.setHalf(Half.UPPER);
+        upper.setHinge(Hinge.RIGHT);
+
+        WrappedBlockState legacy = PacketEventsStateMappings.state(upper, ClientVersion.V_1_12_2);
+        assertEquals(StateTypes.OAK_DOOR, legacy.getType());
+        assertEquals(Half.UPPER, legacy.getHalf());
+        assertEquals(Hinge.RIGHT, legacy.getHinge());
+        assertEquals((64 << 4) | 9, legacy.getGlobalId());
+        assertEquals(legacy.getGlobalId(), PacketEventsStateMappings.id(upper, ClientVersion.V_1_12_2));
+
+        WrappedBlockState flattened = PacketEventsStateMappings.state(upper, ClientVersion.V_1_13);
+        assertEquals(Half.UPPER, flattened.getHalf());
+        assertEquals(Hinge.RIGHT, flattened.getHinge());
+        assertEquals(upper.getGlobalId(),
+                PacketEventsStateMappings.state(upper, ClientVersion.getLatest()).getGlobalId());
+    }
+
+    @Test
+    void modernWallConnectionsAreDroppedWithoutLosingTheBlockType() {
+        WrappedBlockState wall = Blocks.COBBLESTONE_WALL.clone();
+        wall.setWest(com.github.retrooper.packetevents.protocol.world.states.enums.West.LOW);
+
+        WrappedBlockState legacy = PacketEventsStateMappings.state(wall, ClientVersion.V_1_12_2);
+        assertEquals(StateTypes.COBBLESTONE_WALL, legacy.getType());
+        assertFalse(legacy.hasProperty(com.github.retrooper.packetevents.protocol.world.states.type.StateValue.WEST));
+        assertTrue(PacketEventsStateMappings.id(wall, ClientVersion.V_1_12_2) > 0);
     }
 
     @Test

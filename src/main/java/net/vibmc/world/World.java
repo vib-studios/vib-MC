@@ -4,6 +4,7 @@ import net.vibmc.entity.Entity;
 import com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState;
 import com.github.retrooper.packetevents.protocol.world.biome.Biome;
 import com.github.retrooper.packetevents.protocol.world.biome.Biomes;
+import com.github.retrooper.packetevents.protocol.world.states.type.StateTypes;
 import net.vibmc.world.storage.WorldStorage;
 
 import java.util.ArrayList;
@@ -164,8 +165,8 @@ public class World {
         int localX = Math.floorMod(x, 16), localZ = Math.floorMod(z, 16);
         for (int y = 255; y >= 0; y--) {
             WrappedBlockState id = chunk.getBlock(localX, y, localZ);
-            if (!Blocks.same(id, Blocks.AIR) && !Blocks.same(id, Blocks.WATER) && !Blocks.same(id, Blocks.LAVA)
-                    && !Blocks.same(id, Blocks.WOOD) && !Blocks.same(id, Blocks.LEAVES)) return y;
+            if (!Blocks.isAir(id) && !Blocks.isFluid(id)
+                    && !Blocks.isWood(id) && !Blocks.isType(id, StateTypes.OAK_LEAVES)) return y;
         }
         return 0;
     }
@@ -176,9 +177,7 @@ public class World {
         int localZ = Math.floorMod(z, 16);
         for (int y = 255; y >= 0; y--) {
             WrappedBlockState id = chunk.getBlock(localX, y, localZ);
-            if (!Blocks.same(id, Blocks.AIR) && !Blocks.same(id, Blocks.WATER) && !Blocks.same(id, Blocks.LAVA)) {
-                return y;
-            }
+            if (!Blocks.isAir(id) && !Blocks.isFluid(id)) return y;
         }
         return 0;
     }
@@ -314,9 +313,9 @@ public class World {
         int localZ = Math.floorMod(z, 16);
         for (int y = 100; y >= 2; y--) {
             WrappedBlockState floor = chunk.getBlock(localX, y, localZ);
-            if (!Blocks.same(floor, Blocks.AIR) && !Blocks.same(floor, Blocks.LAVA)
-                    && Blocks.same(chunk.getBlock(localX, y + 1, localZ), Blocks.AIR)
-                    && Blocks.same(chunk.getBlock(localX, y + 2, localZ), Blocks.AIR)) {
+            if (!Blocks.isAir(floor) && !Blocks.isLava(floor)
+                    && Blocks.isAir(chunk.getBlock(localX, y + 1, localZ))
+                    && Blocks.isAir(chunk.getBlock(localX, y + 2, localZ))) {
                 return y + 1;
             }
         }

@@ -18,9 +18,10 @@ class WindowSessionTest {
     @Test
     void modernCraftingUsesTheNativeCraftingMenu() {
         WindowSession.Type crafting = WindowSession.Type.CRAFTING_TABLE;
-        assertEquals(11, crafting.modernType(ClientVersion.V_1_21_4),
+        assertEquals(11, crafting.modernType(ClientVersion.V_1_20_2),
                 "crafting was menu 11 before the crafter was inserted");
-        assertEquals(12, crafting.modernType(ClientVersion.V_1_21_5));
+        assertEquals(12, crafting.modernType(ClientVersion.V_1_20_3));
+        assertEquals(12, crafting.modernType(ClientVersion.V_1_21_4));
         assertEquals(12, crafting.modernType(ClientVersion.V_26_3),
                 "26.3 clients need the native 3x3 crafting menu, not a generic 9x2 window");
         assertEquals(10, crafting.topSize(), "one result slot plus a 3x3 grid");
@@ -29,7 +30,9 @@ class WindowSessionTest {
     @Test
     void chestAndFurnaceMenusFollowTheirVersionedIds() {
         assertEquals(2, WindowSession.Type.CHEST.modernType(ClientVersion.V_26_3));
-        assertEquals(13, WindowSession.Type.FURNACE.modernType(ClientVersion.V_1_21_4));
+        assertEquals(13, WindowSession.Type.FURNACE.modernType(ClientVersion.V_1_20_2));
+        assertEquals(14, WindowSession.Type.FURNACE.modernType(ClientVersion.V_1_20_3));
+        assertEquals(14, WindowSession.Type.FURNACE.modernType(ClientVersion.V_1_21_4));
         assertEquals(14, WindowSession.Type.FURNACE.modernType(ClientVersion.V_26_3));
     }
 

@@ -101,7 +101,9 @@ class PacketEventsChunkAdapterTest {
                 for(int section=0;section<16;section++){
                     boolean containsBlocks=false;
                     for(int y=0;y<16;y++)for(int z=0;z<16;z++)for(int x=0;x<16;x++){
-                        int expected=source.getBlock(x,section*16+y,z).getGlobalId();if(expected!=0)containsBlocks=true;
+                        int expected=PacketEventsStateMappings.id(source.getBlock(x,section*16+y,z),
+                                com.github.retrooper.packetevents.protocol.player.ClientVersion.V_1_12_2);
+                        if(expected!=0)containsBlocks=true;
                         if(encoded[section]!=null)assertEquals(expected,encoded[section].getBlockId(x,y,z),"state mismatch in "+environment+" chunk "+chunkX+","+chunkZ+" section "+section);
                     }
                     assertEquals(containsBlocks,encoded[section]!=null,"section presence mismatch in "+environment+" chunk "+chunkX+","+chunkZ+" section "+section);

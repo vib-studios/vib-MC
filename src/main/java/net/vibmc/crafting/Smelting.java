@@ -14,6 +14,7 @@ public final class Smelting {
     private static final Map<ItemType, Integer> FUELS = new HashMap<>();
 
     static {
+        RESULTS.put(ItemTypes.COAL_ORE, ItemTypes.COAL);
         RESULTS.put(ItemTypes.IRON_ORE, ItemTypes.IRON_INGOT);
         RESULTS.put(ItemTypes.RAW_IRON, ItemTypes.IRON_INGOT);
         RESULTS.put(ItemTypes.GOLD_ORE, ItemTypes.GOLD_INGOT);

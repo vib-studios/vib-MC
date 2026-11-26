@@ -265,8 +265,8 @@ public class ServerPlayer extends Entity {
         if(!isInWorld())return false;
         int bx=(int)Math.floor(x),by=(int)Math.floor(y),bz=(int)Math.floor(z);
         if(by<0||by>=255)return false;
-        return net.vibmc.world.Blocks.same(world.getBlockAt(bx,by,bz),net.vibmc.world.Blocks.WATER)
-                ||net.vibmc.world.Blocks.same(world.getBlockAt(bx,by+1,bz),net.vibmc.world.Blocks.WATER);
+        return net.vibmc.world.Blocks.isWater(world.getBlockAt(bx,by,bz))
+                || net.vibmc.world.Blocks.isWater(world.getBlockAt(bx,by+1,bz));
     }
 
     private boolean isSafeStandingPosition(double testX,double testY,double testZ){
@@ -275,11 +275,10 @@ public class ServerPlayer extends Entity {
         com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState feet=world.getBlockAt(bx,by,bz);
         com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState head=world.getBlockAt(bx,by+1,bz);
         com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState floor=world.getBlockAt(bx,by-1,bz);
-        return net.vibmc.world.Blocks.same(feet,net.vibmc.world.Blocks.AIR)
-                &&net.vibmc.world.Blocks.same(head,net.vibmc.world.Blocks.AIR)
-                &&!net.vibmc.world.Blocks.same(floor,net.vibmc.world.Blocks.AIR)
-                &&!net.vibmc.world.Blocks.same(floor,net.vibmc.world.Blocks.WATER)
-                &&!net.vibmc.world.Blocks.same(floor,net.vibmc.world.Blocks.LAVA);
+        return net.vibmc.world.Blocks.isAir(feet)
+                && net.vibmc.world.Blocks.isAir(head)
+                && !net.vibmc.world.Blocks.isAir(floor)
+                && !net.vibmc.world.Blocks.isFluid(floor);
     }
 
     @Override
@@ -333,9 +332,9 @@ public class ServerPlayer extends Entity {
                 .getBlock(Math.floorMod(blockX, 16), blockY, Math.floorMod(blockZ, 16));
         com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState below = world.getChunk(Math.floorDiv(blockX, 16), Math.floorDiv(blockZ, 16))
                 .getBlock(Math.floorMod(blockX, 16), Math.max(0, blockY - 1), Math.floorMod(blockZ, 16));
-        boolean netherPortal = net.vibmc.world.Blocks.same(feet, net.vibmc.world.Blocks.NETHER_PORTAL);
-        boolean endPortal = net.vibmc.world.Blocks.same(feet, net.vibmc.world.Blocks.END_PORTAL)
-                || net.vibmc.world.Blocks.same(below, net.vibmc.world.Blocks.END_PORTAL);
+        boolean netherPortal = net.vibmc.world.Blocks.isNetherPortal(feet);
+        boolean endPortal = net.vibmc.world.Blocks.isEndPortal(feet)
+                || net.vibmc.world.Blocks.isEndPortal(below);
         if (!netherPortal && !endPortal) {
             portalTicks = 0;
             return;

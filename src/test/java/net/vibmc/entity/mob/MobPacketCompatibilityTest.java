@@ -16,6 +16,7 @@ import com.github.retrooper.packetevents.wrapper.PacketWrapper;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerDestroyEntities;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityEquipment;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityMetadata;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityPositionSync;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityRelativeMove;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityTeleport;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSoundEffect;
@@ -271,38 +272,55 @@ class MobPacketCompatibilityTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void endermanTeleportMovesTheVisualPositionForPreviousViewers() throws Exception {
-        EmbeddedChannel channel = new EmbeddedChannel();
-        RecordingUser user = new RecordingUser(channel, ClientVersion.V_26_3);
-        World world = new World(1L, "enderman-teleport-test");
-        ServerPlayer viewer = new ServerPlayer(world, user, "Tester", UUID.randomUUID());
-        viewer.setPosition(0, 70, 0);
-        world.addEntity(viewer);
-        Mob enderman = new Mob(world, MobType.ENDERMAN, 0, 70, 2);
-        Field viewers = Mob.class.getDeclaredField("viewers");
-        viewers.setAccessible(true);
-        ((java.util.Set<UUID>) viewers.get(enderman)).add(viewer.getUuid());
-        user.sent.clear();
+    void endermanTeleportResetsTheClientMoveBaseline() throws Exception {
+        for (ClientVersion version : new ClientVersion[]{ClientVersion.V_1_12_2,
+                ClientVersion.V_1_21_2, ClientVersion.V_26_3}) {
+            EmbeddedChannel channel = new EmbeddedChannel();
+            RecordingUser user = new RecordingUser(channel, version);
+            World world = new World(1L, "enderman-teleport-" + version.name());
+            ServerPlayer viewer = new ServerPlayer(world, user, "Tester", UUID.randomUUID());
+            viewer.setPosition(0, 70, 0);
+            world.addEntity(viewer);
+            Mob enderman = new Mob(world, MobType.ENDERMAN, 0, 70, 2);
+            Field viewers = Mob.class.getDeclaredField("viewers");
+            viewers.setAccessible(true);
+            ((java.util.Set<UUID>) viewers.get(enderman)).add(viewer.getUuid());
+            user.sent.clear();
 
-        Method teleport = Mob.class.getDeclaredMethod("teleportAwayFrom", ServerPlayer.class);
-        teleport.setAccessible(true);
-        teleport.invoke(enderman, viewer);
+            Method teleport = Mob.class.getDeclaredMethod("teleportAwayFrom", ServerPlayer.class);
+            teleport.setAccessible(true);
+            teleport.invoke(enderman, viewer);
 
-        WrapperPlayServerEntityTeleport packet = find(user.sent, WrapperPlayServerEntityTeleport.class);
-        assertEquals(enderman.getEntityId(), packet.getEntityId());
-        assertEquals(enderman.getX(), packet.getPosition().getX(), 0.0001,
-                "teleport packet kept the old x");
-        assertEquals(enderman.getY(), packet.getPosition().getY(), 0.0001,
-                "teleport packet kept the old y");
-        assertEquals(enderman.getZ(), packet.getPosition().getZ(), 0.0001,
-                "teleport packet kept the old z");
-        assertTrue(user.sent.stream().noneMatch(packetWrapper ->
-                        packetWrapper instanceof WrapperPlayServerEntityRelativeMove),
-                "a relative move after the teleport would leave a ghost at the old spot");
-        assertFalse(user.sent.stream().anyMatch(packetWrapper ->
-                        packetWrapper instanceof WrapperPlayServerDestroyEntities),
-                "a nearby viewer should keep seeing the teleported enderman");
-        channel.finishAndReleaseAll();
+            double px, py, pz;
+            if (version.isNewerThanOrEquals(ClientVersion.V_1_21_2)) {
+                WrapperPlayServerEntityPositionSync packet =
+                        find(user.sent, WrapperPlayServerEntityPositionSync.class);
+                assertEquals(enderman.getEntityId(), packet.getId());
+                px = packet.getPosition().getEndPosition().getX();
+                py = packet.getPosition().getEndPosition().getY();
+                pz = packet.getPosition().getEndPosition().getZ();
+                assertFalse(user.sent.stream().anyMatch(p ->
+                                p instanceof WrapperPlayServerEntityTeleport),
+                        version + " cannot use the legacy teleport packet: it leaves a stale move base");
+            } else {
+                WrapperPlayServerEntityTeleport packet =
+                        find(user.sent, WrapperPlayServerEntityTeleport.class);
+                assertEquals(enderman.getEntityId(), packet.getEntityId());
+                px = packet.getPosition().getX();
+                py = packet.getPosition().getY();
+                pz = packet.getPosition().getZ();
+            }
+            assertEquals(enderman.getX(), px, 0.0001, version + " kept the wrong x");
+            assertEquals(enderman.getY(), py, 0.0001, version + " kept the wrong y");
+            assertEquals(enderman.getZ(), pz, 0.0001, version + " kept the wrong z");
+            assertTrue(user.sent.stream().noneMatch(p ->
+                            p instanceof WrapperPlayServerEntityRelativeMove),
+                    "a relative move after the teleport would leave a ghost at the old spot");
+            assertFalse(user.sent.stream().anyMatch(p ->
+                            p instanceof WrapperPlayServerDestroyEntities),
+                    "a nearby viewer should keep seeing the teleported enderman");
+            channel.finishAndReleaseAll();
+        }
     }
 
     @Test

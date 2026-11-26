@@ -4,6 +4,7 @@ import com.github.retrooper.packetevents.protocol.attribute.Attribute;
 import com.github.retrooper.packetevents.protocol.attribute.Attributes;
 import com.github.retrooper.packetevents.protocol.entity.data.EntityData;
 import com.github.retrooper.packetevents.protocol.entity.data.EntityDataTypes;
+import com.github.retrooper.packetevents.protocol.entity.EntityPositionData;
 import com.github.retrooper.packetevents.protocol.entity.pose.EntityPose;
 import com.github.retrooper.packetevents.protocol.item.ItemStack;
 import com.github.retrooper.packetevents.protocol.player.ClientVersion;
@@ -13,6 +14,7 @@ import com.github.retrooper.packetevents.protocol.player.InteractionHand;
 import com.github.retrooper.packetevents.protocol.player.User;
 import com.github.retrooper.packetevents.protocol.sound.SoundCategory;
 import com.github.retrooper.packetevents.protocol.sound.Sounds;
+import com.github.retrooper.packetevents.protocol.vector.positionpath.LinearPositionPath;
 import com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState;
 import com.github.retrooper.packetevents.util.Vector3d;
 import com.github.retrooper.packetevents.wrapper.PacketWrapper;
@@ -20,6 +22,7 @@ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerDe
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityAnimation;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityEquipment;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityMetadata;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityPositionSync;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityRelativeMove;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityStatus;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityTeleport;
@@ -766,10 +769,9 @@ public class Mob extends Entity {
                     double dx = bx + 0.5 - x, dy = by + 0.5 - y, dz = bz + 0.5 - z;
                     if (dx * dx + dy * dy + dz * dz > radiusSq) continue;
                     WrappedBlockState state = world.getBlockAt(bx, by, bz);
-                    if (state == null || Blocks.same(state, Blocks.AIR) || Blocks.isFluid(state)
-                            || Blocks.same(state, Blocks.BEDROCK)
-                            || Blocks.same(state, Blocks.END_PORTAL)
-                            || Blocks.same(state, Blocks.NETHER_PORTAL)) continue;
+                    if (state == null || Blocks.isAir(state) || Blocks.isFluid(state)
+                            || Blocks.isBedrock(state) || Blocks.isEndPortal(state)
+                            || Blocks.isNetherPortal(state)) continue;
                     world.blockEntities().remove(bx, by, bz);
                     BlockDrops.spawnDrop(world, bx, by, bz, state, null, null);
                     world.setBlockAndUpdate(bx, by, bz, Blocks.AIR);
@@ -795,10 +797,8 @@ public class Mob extends Entity {
         setPositionAndRotation(nx, ny, nz, (float) (RANDOM.nextDouble() * 360.0), 0.0f);
         this.headYaw = this.yaw;
 
-        WrapperPlayServerEntityTeleport teleport = new WrapperPlayServerEntityTeleport(entityId,
-                new Vector3d(x, y, z), yaw, pitch, onGround);
         for (ServerPlayer viewer : previousViewers) {
-            viewer.getUser().sendPacket(teleport);
+            viewer.getUser().sendPacket(absoluteMovePacket(viewer));
             if (distanceSq(viewer) > VIEW_RADIUS_SQ) {
                 viewer.getUser().sendPacket(new WrapperPlayServerDestroyEntities(entityId));
                 viewers.remove(viewer.getUuid());
@@ -930,8 +930,7 @@ public class Mob extends Entity {
         final double fdx = dx, fdy = dy, fdz = dz;
         broadcastNear(viewer -> {
             if (teleport) {
-                return new WrapperPlayServerEntityTeleport(entityId, new Vector3d(x, y, z),
-                        yaw, pitch, onGround);
+                return absoluteMovePacket(viewer);
             }
             return new WrapperPlayServerEntityRelativeMove(entityId, fdx, fdy, fdz, onGround);
         });
@@ -1026,6 +1025,26 @@ public class Mob extends Entity {
 
     private static WrapperPlayServerUpdateAttributes.Property property(Attribute attribute, double value) {
         return new WrapperPlayServerUpdateAttributes.Property(attribute, value, Collections.emptyList());
+    }
+
+    /**
+     * Absolute movement has to reset the client's relative-move baseline. Since 1.21.2 the
+     * teleport packet no longer does that, so those clients need the dedicated position-sync
+     * packet instead; older clients still use the teleport packet.
+     */
+    private PacketWrapper<?> absoluteMovePacket(ServerPlayer viewer) {
+        Vector3d position = new Vector3d(x, y, z);
+        ClientVersion version = viewer.getUser() == null ? ClientVersion.getLatest()
+                : viewer.getUser().getClientVersion();
+        if (version.isNewerThanOrEquals(ClientVersion.V_26_3)) {
+            return new WrapperPlayServerEntityPositionSync(entityId,
+                    new LinearPositionPath(position), yaw, pitch, onGround);
+        }
+        if (version.isNewerThanOrEquals(ClientVersion.V_1_21_2)) {
+            return new WrapperPlayServerEntityPositionSync(entityId,
+                    new EntityPositionData(position, Vector3d.zero(), yaw, pitch), onGround);
+        }
+        return new WrapperPlayServerEntityTeleport(entityId, position, yaw, pitch, onGround);
     }
 
     private void broadcastNear(java.util.function.Function<ServerPlayer, PacketWrapper<?>> factory) {

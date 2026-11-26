@@ -186,11 +186,10 @@ public final class MobManager {
     private static boolean isValidSpawn(World world, MobType type, int x, int z) {
         int y = world.findSafeSpawnY(x, z);
         WrappedBlockState floor = world.getBlockAt(x, y - 1, z);
-        if (floor == null || Blocks.same(floor, Blocks.AIR)
-                || Blocks.same(floor, Blocks.LAVA) || Blocks.same(floor, Blocks.WATER)) return false;
+        if (floor == null || Blocks.isAir(floor) || Blocks.isFluid(floor)) return false;
         for (int offset = 0; offset < Mob.requiredHeadroom(type); offset++) {
             WrappedBlockState block = world.getBlockAt(x, y + offset, z);
-            if (block == null || !Blocks.same(block, Blocks.AIR)) return false;
+            if (block == null || !Blocks.isAir(block)) return false;
         }
         return true;
     }

@@ -8,6 +8,8 @@ import com.github.retrooper.packetevents.protocol.player.UserProfile;
 import com.github.retrooper.packetevents.wrapper.PacketWrapper;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityEquipment;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityMetadata;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityPositionSync;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityTeleport;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSpawnEntity;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSpawnPlayer;
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -62,6 +64,46 @@ class PlayerVisibilityPacketTest {
         assertEquals(player.getEntityId(),
                 find(user.sent, WrapperPlayServerSpawnPlayer.class).getEntityId());
         channel.finishAndReleaseAll();
+    }
+
+    @Test
+    void playerTeleportsResetModernMoveBaselines() throws Exception {
+        for (ClientVersion version : new ClientVersion[]{ClientVersion.V_1_12_2,
+                ClientVersion.V_1_21_2, ClientVersion.V_26_3}) {
+            EmbeddedChannel channel = new EmbeddedChannel();
+            RecordingUser user = new RecordingUser(channel, version);
+            ServerPlayer player = new ServerPlayer(new World(42L, "player-teleport-" + version.name()),
+                    user, "Other", UUID.randomUUID());
+            player.setPosition(8.5, 70, 8.5);
+
+            Method method = PlayerManager.class.getDeclaredMethod("sendEntityTeleport",
+                    User.class, ServerPlayer.class);
+            method.setAccessible(true);
+            method.invoke(new PlayerManager(playerData), user, player);
+
+            double x, y, z;
+            if (version.isNewerThanOrEquals(ClientVersion.V_1_21_2)) {
+                WrapperPlayServerEntityPositionSync sync =
+                        find(user.sent, WrapperPlayServerEntityPositionSync.class);
+                assertEquals(player.getEntityId(), sync.getId());
+                x = sync.getPosition().getEndPosition().getX();
+                y = sync.getPosition().getEndPosition().getY();
+                z = sync.getPosition().getEndPosition().getZ();
+                assertTrue(!has(user.sent, WrapperPlayServerEntityTeleport.class),
+                        version + " teleport leaves a stale move base");
+            } else {
+                WrapperPlayServerEntityTeleport teleport =
+                        find(user.sent, WrapperPlayServerEntityTeleport.class);
+                assertEquals(player.getEntityId(), teleport.getEntityId());
+                x = teleport.getPosition().getX();
+                y = teleport.getPosition().getY();
+                z = teleport.getPosition().getZ();
+            }
+            assertEquals(player.getX(), x, 0.0001);
+            assertEquals(player.getY(), y, 0.0001);
+            assertEquals(player.getZ(), z, 0.0001);
+            channel.finishAndReleaseAll();
+        }
     }
 
     private static void sendSpawn(Path directory, User viewer, ServerPlayer player) throws Exception {

@@ -172,7 +172,7 @@ public final class BlockUpdates {
         for (int dx = -LEAF_SUPPORT_RADIUS; dx <= LEAF_SUPPORT_RADIUS; dx++) {
             for (int dy = -LEAF_SUPPORT_RADIUS; dy <= LEAF_SUPPORT_RADIUS; dy++) {
                 for (int dz = -LEAF_SUPPORT_RADIUS; dz <= LEAF_SUPPORT_RADIUS; dz++) {
-                    if (Blocks.same(world.getBlockAt(x + dx, y + dy, z + dz), Blocks.WOOD)) return;
+                    if (Blocks.isWood(world.getBlockAt(x + dx, y + dy, z + dz))) return;
                 }
             }
         }
@@ -180,7 +180,7 @@ public final class BlockUpdates {
     }
 
     private static boolean needsSupport(WrappedBlockState state) {
-        return Blocks.same(state, Blocks.CACTUS) || Blocks.same(state, Blocks.DEAD_BUSH)
+        return Blocks.isCactus(state) || Blocks.same(state, Blocks.DEAD_BUSH)
                 || state.getType() == StateTypes.OAK_SAPLING;
     }
 
@@ -188,8 +188,8 @@ public final class BlockUpdates {
     private boolean isSupported(WrappedBlockState state, int x, int y, int z) {
         if (y <= 0) return false;
         WrappedBlockState below = world.getBlockAt(x, y - 1, z);
-        if (Blocks.same(state, Blocks.CACTUS)) {
-            if (!Blocks.same(below, Blocks.SAND) && !Blocks.same(below, Blocks.CACTUS)) return false;
+        if (Blocks.isCactus(state)) {
+            if (!Blocks.same(below, Blocks.SAND) && !Blocks.isCactus(below)) return false;
             for (int[] offset : HORIZONTAL) {
                 if (Blocks.isSolid(world.getBlockAt(x + offset[0], y, z + offset[1]))) return false;
             }

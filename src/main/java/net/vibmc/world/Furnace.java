@@ -96,14 +96,19 @@ public final class Furnace {
             if (window == null || player.getWorld() != world) continue;
             if (window.type() != net.vibmc.inventory.WindowSession.Type.FURNACE) continue;
             if (window.blockPosition() != position) continue;
-            sendProperty(player, window.windowId(), 0, burnTime);
-            sendProperty(player, window.windowId(), 1, burnTimeTotal);
-            sendProperty(player, window.windowId(), 2, cookTime);
-            sendProperty(player, window.windowId(), 3, COOK_TIME);
+            sendProgress(player, window.windowId());
             // The item slots only move when fuel is consumed or an item finishes smelting;
             // resending the whole window every tick would be pure waste.
             if (slotsChanged) net.vibmc.inventory.WindowService.refresh(player);
         }
+    }
+
+    /** Pushes the current flame and arrow values to one viewer, including when opening the GUI. */
+    public void sendProgress(ServerPlayer player, int windowId) {
+        sendProperty(player, windowId, 0, burnTime);
+        sendProperty(player, windowId, 1, burnTimeTotal);
+        sendProperty(player, windowId, 2, cookTime);
+        sendProperty(player, windowId, 3, COOK_TIME);
     }
 
     private static void sendProperty(ServerPlayer player, int windowId, int property, int value) {

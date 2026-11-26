@@ -23,7 +23,10 @@ public final class PortalDetector {
     }
 
     public static List<int[]> insertEyeAndActivate(World world, int x, int y, int z) {
-        if (!Blocks.same(world.getBlockAt(x,y,z),Blocks.END_PORTAL_FRAME)) return Collections.emptyList();
+        com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState frame = world.getBlockAt(x,y,z);
+        if (!Blocks.isType(frame, com.github.retrooper.packetevents.protocol.world.states.type.StateTypes.END_PORTAL_FRAME)
+                || !frame.hasProperty(com.github.retrooper.packetevents.protocol.world.states.type.StateValue.EYE)
+                || frame.isEye()) return Collections.emptyList();
         world.setBlockAt(x,y,z,Blocks.END_PORTAL_FRAME_FILLED);
         for(int minX=x-4;minX<=x;minX++) for(int minZ=z-4;minZ<=z;minZ++) {
             boolean valid=true;
@@ -37,7 +40,12 @@ public final class PortalDetector {
         return Collections.emptyList();
     }
 
-    private static boolean filled(World world,int x,int y,int z){return Blocks.same(world.getBlockAt(x,y,z),Blocks.END_PORTAL_FRAME_FILLED);}
+    private static boolean filled(World world,int x,int y,int z){
+        com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState state=world.getBlockAt(x,y,z);
+        return Blocks.isType(state,com.github.retrooper.packetevents.protocol.world.states.type.StateTypes.END_PORTAL_FRAME)
+                && state.hasProperty(com.github.retrooper.packetevents.protocol.world.states.type.StateValue.EYE)
+                && state.isEye();
+    }
 
     private static List<int[]> activate(World world, int startA, int baseY, int fixed, boolean alongX) {
         for (int a = 0; a < 4; a++) {
@@ -46,8 +54,8 @@ public final class PortalDetector {
                 int z = alongX ? fixed : startA + a;
                 com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState block = world.getBlockAt(x, baseY + dy, z);
                 boolean frame = a == 0 || a == 3 || dy == 0 || dy == 4;
-                if (frame ? !Blocks.same(block,Blocks.OBSIDIAN)
-                        : !Blocks.same(block,Blocks.AIR) && !Blocks.same(block,Blocks.NETHER_PORTAL)) {
+                if (frame ? !Blocks.isType(block,com.github.retrooper.packetevents.protocol.world.states.type.StateTypes.OBSIDIAN)
+                        : !Blocks.isAir(block) && !Blocks.isNetherPortal(block)) {
                     return Collections.emptyList();
                 }
             }

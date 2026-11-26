@@ -74,6 +74,11 @@ public final class WindowService {
         player.getUser().sendPacket(openPacket(session.windowId(), session.type(),
                 player.getUser().getClientVersion(), Component.text(session.type().title())));
         refresh(player);
+        if (session.type() == WindowSession.Type.FURNACE) {
+            net.vibmc.world.Furnace furnace = player.getWorld().blockEntities()
+                    .allFurnaces().get(session.blockPosition());
+            if (furnace != null) furnace.sendProgress(player, session.windowId());
+        }
     }
 
     /** Closes the current window, returning cursor and personal-grid contents to the inventory. */
