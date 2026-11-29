@@ -7,7 +7,6 @@ import com.github.retrooper.packetevents.protocol.item.type.ItemTypes;
 import com.github.retrooper.packetevents.protocol.player.ClientVersion;
 import com.github.retrooper.packetevents.protocol.player.User;
 import com.github.retrooper.packetevents.protocol.player.UserProfile;
-import com.github.retrooper.packetevents.protocol.world.states.type.StateTypes;
 import com.github.retrooper.packetevents.wrapper.PacketWrapper;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSpawnEntity;
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -53,6 +52,7 @@ class EnderPearlTest {
         assertTrue(pearls(world).isEmpty(), "the pearl must disappear after landing");
         assertTrue(owner.getX() < 20.0, "the thrower must be teleported to the impact point");
         assertEquals(90.0, owner.getY(), 0.0001);
+        assertEquals(15.0f, owner.getHealth(), 0.0001f, "ender pearl impact must deal 5 damage");
         channel.finishAndReleaseAll();
     }
 
@@ -62,7 +62,7 @@ class EnderPearlTest {
         EmbeddedChannel channel = new EmbeddedChannel();
         RecordingUser user = new RecordingUser(channel, ClientVersion.V_1_12_2);
         ServerPlayer owner = player(world, user);
-        world.setBlockAt(0, 90, 0, Blocks.CHEST);
+        world.setBlockAt(0, 90, 0, Blocks.state("chest"));
         world.addEntity(owner);
         hold(owner, ItemTypes.ENDER_PEARL, 1);
 
@@ -70,7 +70,7 @@ class EnderPearlTest {
 
         assertEquals(1, pearls(world).size());
         assertTrue(owner.getInventory().getSlot(0).isEmpty());
-        assertTrue(Blocks.isType(world.getBlockAt(0, 90, 0), StateTypes.CHEST));
+        assertTrue(Blocks.isNamed(world.getBlockAt(0, 90, 0), "chest"));
         channel.finishAndReleaseAll();
     }
 
@@ -110,7 +110,7 @@ class EnderPearlTest {
 
     private void floor(World world) {
         for (int x = 0; x <= 24; x++) {
-            for (int z = 19; z <= 21; z++) world.setBlockAt(x, 89, z, Blocks.STONE);
+            for (int z = 19; z <= 21; z++) world.setBlockAt(x, 89, z, Blocks.state("stone"));
         }
     }
 

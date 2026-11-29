@@ -3,21 +3,27 @@ package net.vibmc.world.storage;
 import org.junit.jupiter.api.Test;
 import com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState;
 import net.vibmc.world.Blocks;
+import net.vibmc.world.WorldChunk;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.BufferedOutputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.zip.GZIPOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WorldStorageTest {
-    private static final int BLOCKS_PER_CHUNK = 16 * 16 * 256;
+    private static final int BLOCKS_PER_CHUNK = 16 * 16 * 384;
 
     private WorldStorage storageIn(Path dir) {
         return new WorldStorage(dir.resolve("world").toString());
@@ -50,7 +56,7 @@ class WorldStorageTest {
         WorldStorage storage = storageIn(dir);
         WrappedBlockState[] blocks = new WrappedBlockState[BLOCKS_PER_CHUNK];
         for (int i = 0; i < blocks.length; i++) {
-            blocks[i] = new com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState[]{Blocks.AIR,Blocks.STONE,Blocks.GRASS,Blocks.DIRT,Blocks.WOOD,Blocks.LEAVES,Blocks.WATER,Blocks.LAVA,Blocks.CHEST,Blocks.FURNACE,Blocks.CRAFTING_TABLE,Blocks.DOOR,Blocks.TRAPDOOR,Blocks.SAND,Blocks.GRAVEL,Blocks.BEDROCK,Blocks.ANDESITE,Blocks.DIORITE}[i % 18];
+            blocks[i] = new com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState[]{Blocks.state("air"),Blocks.state("stone"),Blocks.state("grass_block"),Blocks.state("dirt"),Blocks.state("oak_log"),Blocks.state("oak_leaves"),Blocks.state("water"),Blocks.state("lava"),Blocks.state("chest"),Blocks.state("furnace"),Blocks.state("crafting_table"),Blocks.state("oak_door"),Blocks.state("oak_trapdoor"),Blocks.state("sand"),Blocks.state("gravel"),Blocks.state("bedrock"),Blocks.state("andesite"),Blocks.state("diorite")}[i % 18];
         }
 
         storage.writeChunk(3, -2, blocks);
@@ -63,8 +69,8 @@ class WorldStorageTest {
     void negativeChunkCoordinatesRoundTrip(@TempDir Path dir) throws IOException {
         WorldStorage storage = storageIn(dir);
         WrappedBlockState[] blocks = new WrappedBlockState[BLOCKS_PER_CHUNK];
-        java.util.Arrays.fill(blocks,Blocks.AIR);
-        blocks[0] = Blocks.BEDROCK;
+        java.util.Arrays.fill(blocks,Blocks.state("air"));
+        blocks[0] = Blocks.state("bedrock");
 
         storage.writeChunk(-7, -13, blocks);
 
@@ -119,5 +125,73 @@ class WorldStorageTest {
 
         assertThrows(IOException.class, () -> storage.writeChunk(0, 0, emptyStates(10)));
     }
-    private static WrappedBlockState[] emptyStates(int size){WrappedBlockState[] states=new WrappedBlockState[size];java.util.Arrays.fill(states,Blocks.AIR);return states;}
+
+    @Test
+    void levelDataWithTrailingBytesIsRejected(@TempDir Path dir) throws IOException {
+        WorldStorage storage = storageIn(dir);
+        storage.writeLevel(new LevelData(7L, 8L, 9L, "clear"));
+        Path level = dir.resolve("world").resolve("level.dat");
+        byte[] bytes = Files.readAllBytes(level);
+        byte[] extended = new byte[bytes.length + 1];
+        System.arraycopy(bytes, 0, extended, 0, bytes.length);
+        extended[bytes.length] = 1;
+        Files.write(level, extended);
+
+        assertThrows(IOException.class, storage::readLevel,
+                "trailing bytes indicate corruption, not a valid level.dat");
+    }
+
+    @Test
+    void writeEntitiesRejectsOversizedCollections(@TempDir Path dir) {
+        WorldStorage storage = storageIn(dir);
+        java.util.ArrayList<net.vibmc.entity.Entity> entities = new java.util.ArrayList<>();
+        net.vibmc.world.World world = new net.vibmc.world.World(1L, dir.resolve("world").toString(), storage);
+        for (int i = 0; i < (1 << 16) + 1; i++) {
+            entities.add(new net.vibmc.entity.mob.ItemEntity(world,
+                    com.github.retrooper.packetevents.protocol.item.ItemStack.builder()
+                            .type(com.github.retrooper.packetevents.protocol.item.type.ItemTypes.DIRT)
+                            .amount(1)
+                            .version(com.github.retrooper.packetevents.protocol.player.ClientVersion.V_1_12_2)
+                            .build(),
+                    i, 64, 0, null));
+        }
+
+        IOException ex = assertThrows(IOException.class, () -> storage.writeEntities(entities));
+        assertTrue(ex.getMessage().contains("too many entities to save"));
+    }
+
+    private static WrappedBlockState[] emptyStates(int size) {
+        WrappedBlockState[] states = new WrappedBlockState[size];
+        java.util.Arrays.fill(states, Blocks.state("air"));
+        return states;
+    }
+
+    @Test
+    void readsLegacy256ChunkIntoExpandedWorld(@TempDir Path tempDir) throws Exception {
+        Path root = tempDir.resolve("legacy-world");
+        Files.createDirectories(root.resolve("region"));
+        WrappedBlockState[] legacy = new WrappedBlockState[16 * 16 * 256];
+        Arrays.fill(legacy, Blocks.state("air"));
+        legacy[0] = Blocks.state("bedrock"); // y=0 in legacy layout
+        int legacyTop = ((255 * 16) + 0) * 16 + 0;
+        legacy[legacyTop] = Blocks.state("oak_log");
+        Path chunk = root.resolve("region").resolve("r.0.0.chunk");
+        try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(new GZIPOutputStream(Files.newOutputStream(chunk))))) {
+            out.writeInt(0x5642434B);
+            out.writeInt(3); // legacy 256-high chunk version
+            out.writeInt(0);
+            out.writeInt(0);
+            for (int i = 0; i < legacy.length; i++) out.writeInt(legacy[i].getGlobalId());
+        }
+        WorldStorage storage = new WorldStorage(root.toString());
+        WrappedBlockState[] loaded = storage.readChunk(0, 0);
+        assertNotNull(loaded);
+        assertEquals(16 * 16 * 384, loaded.length);
+        int y0 = ((0 - WorldChunk.MIN_Y) * 16 + 0) * 16 + 0;
+        int y255 = ((255 - WorldChunk.MIN_Y) * 16 + 0) * 16 + 0;
+        int yNeg1 = (((-1) - WorldChunk.MIN_Y) * 16 + 0) * 16 + 0;
+        assertEquals(Blocks.state("bedrock").getGlobalId(), loaded[y0].getGlobalId());
+        assertEquals(Blocks.state("oak_log").getGlobalId(), loaded[y255].getGlobalId());
+        assertEquals(Blocks.state("air").getGlobalId(), loaded[yNeg1].getGlobalId());
+    }
 }

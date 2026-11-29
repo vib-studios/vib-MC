@@ -44,7 +44,8 @@ public final class ConfigurationHandler implements PacketHandler {
     }
 
     public synchronized void knownPacksSelected(ServerPlayer connection){
-        if(completed||!waitingForKnownPacks||registriesSent)return;
+        if(completed||!waitingForKnownPacks||registriesSent
+                ||connection.protocolState()!=ProtocolState.CONFIGURATION)return;
         waitingForKnownPacks=false;
         sendRegistriesAndFinish(connection,connection.getUser().getClientVersion());
     }
@@ -69,7 +70,8 @@ public final class ConfigurationHandler implements PacketHandler {
     }
 
     public synchronized void complete(ServerPlayer connection){
-        if(completed||!sent||connection.protocolState()!=ProtocolState.CONFIGURATION)return;
+        if(completed||!sent||!registriesSent||waitingForKnownPacks
+                ||connection.protocolState()!=ProtocolState.CONFIGURATION)return;
         completed=true;
         connection.setProtocolState(ProtocolState.PLAY);
         connection.setHandler(new PlayHandler(connection));

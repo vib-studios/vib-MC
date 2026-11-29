@@ -25,4 +25,39 @@ class OperatorManagerTest {
         manager.remove(player);
         assertFalse(manager.isOperator(player.getUuid()));
     }
+
+    @Test
+    void canBypassPlayerLimitReadsVanillaOpsFlag() throws Exception {
+        Path path=temporaryDirectory.resolve("ops.json");
+        UUID bypassing=UUID.randomUUID();
+        UUID regular=UUID.randomUUID();
+        String json="[\n"
+                +"  {\"uuid\":\""+bypassing+"\",\"name\":\"Bypass\",\"level\":4,\"bypassesPlayerLimit\":true},\n"
+                +"  {\"uuid\":\""+regular+"\",\"name\":\"Regular\",\"level\":4,\"bypassesPlayerLimit\":false}\n"
+                +"]\n";
+        java.nio.file.Files.write(path, json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        OperatorManager manager=new OperatorManager(path);
+        assertTrue(manager.canBypassPlayerLimit(bypassing));
+        assertFalse(manager.canBypassPlayerLimit(regular));
+        assertFalse(manager.canBypassPlayerLimit(UUID.randomUUID()));
+        assertFalse(manager.canBypassPlayerLimit(null));
+    }
+
+    @Test
+    void reOppingPlayerPreservesConfiguredPlayerLimitBypass() throws Exception {
+        Path path=temporaryDirectory.resolve("ops.json");
+        UUID uuid=UUID.randomUUID();
+        String json="[{\"uuid\":\""+uuid+"\",\"name\":\"Bypass\",\"level\":4,\"bypassesPlayerLimit\":true}]";
+        java.nio.file.Files.write(path, json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        OperatorManager manager=new OperatorManager(path);
+        assertTrue(manager.canBypassPlayerLimit(uuid));
+
+        ServerPlayer player=new ServerPlayer(new World(1L,"test"),null,"Bypass",uuid);
+        manager.add(player);
+
+        assertTrue(manager.isOperator(uuid));
+        assertTrue(manager.canBypassPlayerLimit(uuid));
+        assertTrue(new OperatorManager(path).canBypassPlayerLimit(uuid),
+                "re-op must not clear a configured bypassesPlayerLimit flag");
+    }
 }

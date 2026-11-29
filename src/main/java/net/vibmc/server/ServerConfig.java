@@ -188,8 +188,20 @@ public final class ServerConfig {
     public boolean allowEnd() { return getBoolean("allow-end"); }
     public boolean spawnAnimals() { return getBoolean("spawn-animals"); }
     public boolean spawnMonsters() { return getBoolean("spawn-monsters"); }
-    public boolean pvp() { return getBoolean("pvp"); }
     public boolean generateStructures() { return getBoolean("generate-structures"); }
+
+    public String levelType() {
+        String value = getString("level-type").toLowerCase(java.util.Locale.ROOT);
+        if ("flat".equals(value) || "superflat".equals(value)
+                || "minecraft:flat".equals(value) || "minecraft:superflat".equals(value)) {
+            return "flat";
+        }
+        return "default";
+    }
+
+    public int maxBuildHeight() {
+        return getInt("max-build-height", 1, 256);
+    }
 
     public String difficulty() {
         String value = getString("difficulty").toLowerCase(java.util.Locale.ROOT);

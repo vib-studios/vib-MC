@@ -1,4 +1,5 @@
 package net.vibmc.world;
+import com.github.retrooper.packetevents.protocol.world.states.defaulttags.BlockTags;
 
 import com.github.retrooper.packetevents.protocol.player.ClientVersion;
 import com.github.retrooper.packetevents.protocol.world.BlockFace;
@@ -273,7 +274,7 @@ public final class BlockConnections {
 
         // Fallback: if solid and connection type is fence/pane/cobbleWall, treat as providing if solid
         // This handles cases where JSON doesn't contain entry (should be rare)
-        if (Blocks.isSolid(neighbor)) {
+        if (blocksMovement(neighbor)) {
             // For fence, netherFence, pane, cobbleWall, solid blocks generally provide connection
             if (connectionType.equals("fence") || connectionType.equals("netherFence") ||
                     connectionType.equals("pane") || connectionType.equals("cobbleWall")) {
@@ -532,7 +533,7 @@ public final class BlockConnections {
     }
 
     private static void updateSingle(World world, int x, int y, int z) {
-        if (y < 0 || y >= 256) return;
+        if (y < world.getMinY() || y >= world.getMaxY()) return;
         WrappedBlockState current = world.getBlockAt(x, y, z);
         if (!isConnectingBlock(current)) return;
         WrappedBlockState updated = updateState(world, x, y, z, current);
@@ -544,4 +545,9 @@ public final class BlockConnections {
             }
         }
     }
+
+    private static boolean blocksMovement(WrappedBlockState state) {
+        return state != null && state.getType() != null && state.getType().isBlocking();
+    }
+
 }

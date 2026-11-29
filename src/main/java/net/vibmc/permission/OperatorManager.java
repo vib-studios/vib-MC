@@ -30,8 +30,16 @@ public final class OperatorManager {
 
     public boolean isOperator(UUID uuid) { return uuid != null && operators.containsKey(uuid); }
 
+    public boolean canBypassPlayerLimit(UUID uuid) {
+        if (uuid == null) return false;
+        Entry entry = operators.get(uuid);
+        return entry != null && entry.bypassesPlayerLimit;
+    }
+
     public synchronized void add(ServerPlayer player) throws IOException {
-        operators.put(player.getUuid(), new Entry(player.getUuid(), player.getUsername(), 4, false));
+        Entry existing = operators.get(player.getUuid());
+        boolean bypass = existing != null && existing.bypassesPlayerLimit;
+        operators.put(player.getUuid(), new Entry(player.getUuid(), player.getUsername(), 4, bypass));
         save();
     }
 
@@ -72,8 +80,8 @@ public final class OperatorManager {
         int index = 0;
         for (Entry entry : operators.values()) {
             if (index++ > 0) json.append(",\n");
-            json.append("  {\"uuid\":\"").append(entry.uuid).append("\",\"name\":\"")
-                    .append(entry.name).append("\",\"level\":").append(entry.level)
+            json.append("  {\"uuid\":\"").append(entry.uuid).append("\",\"name\":")
+                    .append(net.vibmc.network.JsonText.quote(entry.name)).append(",\"level\":").append(entry.level)
                     .append(",\"bypassesPlayerLimit\":").append(entry.bypassesPlayerLimit).append('}');
         }
         json.append("\n]\n");

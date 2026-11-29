@@ -39,62 +39,128 @@ public class PlayerManager {
         this.playerDataStorage = new PlayerDataStorage(playerDataDirectory);
     }
 
-    public synchronized void addPlayer(ServerPlayer player) {
+    public synchronized boolean addPlayer(ServerPlayer player) {
         if (player == null || player.getUuid() == null || player.getUsername() == null) {
-            return;
+            return false;
         }
+        String nameKey = player.getUsername().toLowerCase(Locale.ROOT);
         ServerPlayer existingByUuid = players.get(player.getUuid());
         if (existingByUuid != null && existingByUuid != player) {
-            return;
+            return false;
         }
-        ServerPlayer existingByName = byName.get(player.getUsername().toLowerCase(Locale.ROOT));
+        ServerPlayer existingByName = byName.get(nameKey);
         if (existingByName != null && existingByName != player) {
-            return;
+            return false;
         }
         players.put(player.getUuid(), player);
-        byName.put(player.getUsername().toLowerCase(Locale.ROOT), player);
+        byName.put(nameKey, player);
+        try {
+            VibMC server = VibMC.getInstance();
+            if (server != null) {
+                PluginManager pluginManager = server.getPluginManager();
 
-        VibMC server = VibMC.getInstance();
-        PluginManager pluginManager = server.getPluginManager();
+                PlayerJoinEvent event = new PlayerJoinEvent(player, player.getUsername() + " joined the game");
+                pluginManager.fireEvent(event);
 
-        PlayerJoinEvent event = new PlayerJoinEvent(player, player.getUsername() + " joined the game");
-        pluginManager.fireEvent(event);
+                server.getLogger().info("%s joined the game", player.getUsername());
 
-        server.getLogger().info("%s joined the game", player.getUsername());
-
-        server.getLogger().info("Player spawn at %.1f, %.1f, %.1f (chunk %d, %d)", player.getX(), player.getY(), player.getZ(), (int) Math.floor(player.getX()) >> 4, (int) Math.floor(player.getZ()) >> 4);
-        sendJoinPackets(player);
-        broadcastEquipment(player);
-        if (event.getJoinMessage() != null && !event.getJoinMessage().isEmpty()) {
-            broadcastMessage(JsonText.component("§e" + event.getJoinMessage()));
+                server.getLogger().info("Player spawn at %.1f, %.1f, %.1f (chunk %d, %d)", player.getX(), player.getY(), player.getZ(), (int) Math.floor(player.getX()) >> 4, (int) Math.floor(player.getZ()) >> 4);
+                synchronized (player) {
+                    sendJoinPackets(player);
+                    broadcastEquipment(player);
+                }
+                if (event.getJoinMessage() != null && !event.getJoinMessage().isEmpty()) {
+                    broadcastMessage(JsonText.component("§e" + event.getJoinMessage()));
+                }
+            }
+            return true;
+        } catch (Throwable failure) {
+            rollbackAddPlayer(player);
+            throw failure;
         }
     }
 
+    private void rollbackAddPlayer(ServerPlayer player) {
+        if (player == null || player.getUuid() == null || player.getUsername() == null) {
+            return;
+        }
+        boolean removed = players.remove(player.getUuid(), player);
+        byName.remove(player.getUsername().toLowerCase(Locale.ROOT), player);
+        try {
+            // Join side effects may have published visibility before failing; clean up best-effort.
+            removePlayerVisibility(player);
+        } catch (Throwable ignored) {
+            // Rollback must stay idempotent and never mask the original join failure.
+        }
+        if (removed) {
+            VibMC server = VibMC.getInstance();
+            if (server != null) {
+                server.getLogger().warn("Rolled back partial player registration for %s", player.getUsername());
+            }
+        }
+    }
+
+    /**
+     * Idempotent rollback for a failed login publish. Only removes this exact player instance
+     * from registration maps under the PlayerManager monitor, so concurrent disconnect/login
+     * races cannot corrupt active registrations. No player data is saved.
+     */
+    public synchronized void rollbackFailedPublish(ServerPlayer player) {
+        rollbackAddPlayer(player);
+    }
+
     public void removePlayer(ServerPlayer player) {
-        for(ServerPlayer viewer:players.values()){
-            if(player.getUuid().equals(viewer.getCameraTargetUuid()))viewer.resetSpectatorCamera(true);
+        if (player == null) {
+            return;
+        }
+        UUID uuid = player.getUuid();
+        String username = player.getUsername();
+        String nameKey = username == null ? null : username.toLowerCase(Locale.ROOT);
+
+        if (uuid != null) {
+            for (ServerPlayer viewer : players.values()) {
+                if (uuid.equals(viewer.getCameraTargetUuid())) viewer.resetSpectatorCamera(true);
+            }
         }
         // Return anything on the cursor or in the crafting grid before the snapshot is taken,
         // otherwise those items are silently destroyed on quit.
-        if (player.isInWorld()) net.vibmc.inventory.WindowService.close(player, false);
-        boolean removed = players.remove(player.getUuid(), player);
-        byName.remove(player.getUsername().toLowerCase(Locale.ROOT), player);
+        VibMC server = VibMC.getInstance();
+        if (player.isInWorld()) {
+            try {
+                net.vibmc.inventory.WindowService.close(player, false);
+            } catch (Throwable t) {
+                if (server != null) {
+                    server.getLogger().warn("Failed to close window for %s during removal: %s",
+                            username, t.getMessage());
+                }
+            }
+        }
+
+        boolean removed;
+        synchronized (this) {
+            boolean removedByUuid = uuid != null && players.remove(uuid, player);
+            boolean removedByValue = !removedByUuid && players.values().remove(player);
+            removed = removedByUuid || removedByValue;
+            if (nameKey != null && !nameKey.isEmpty()) {
+                byName.remove(nameKey, player);
+            } else {
+                byName.values().remove(player);
+            }
+        }
         if (!removed) {
             return;
         }
 
-        VibMC server = VibMC.getInstance();
-        if (server.isAutomaticSaving()) savePlayer(player);
-        PluginManager pluginManager = server.getPluginManager();
+        savePlayer(player);
+        removePlayerVisibility(player);
 
-        if (player.getUsername() != null && !player.getUsername().isEmpty()) {
-            PlayerQuitEvent event = new PlayerQuitEvent(player, player.getUsername() + " left the game");
-            pluginManager.fireEvent(event);
-
-            server.getLogger().info("%s left the game", player.getUsername());
-            removePlayerVisibility(player);
-            if (event.getQuitMessage() != null && !event.getQuitMessage().isEmpty()) {
-                broadcastMessage(JsonText.component("§e" + event.getQuitMessage()));
+        if (username != null && !username.isEmpty()) {
+            PlayerQuitEvent event = new PlayerQuitEvent(player, username + " left the game");
+            if (server != null) server.getPluginManager().fireEvent(event);
+            if (server != null) server.getLogger().info("%s left the game", username);
+            String quitMessage = event.getQuitMessage();
+            if (quitMessage != null && !quitMessage.isEmpty()) {
+                broadcastMessage(JsonText.component("§e" + quitMessage));
             }
         }
     }
@@ -179,10 +245,32 @@ public class PlayerManager {
     }
 
     public void respawnPlayer(ServerPlayer player){
-        net.vibmc.inventory.WindowService.close(player, false);
         if(player==null||player.isAlive()||!player.isInWorld())return;
         synchronized(player){
+            net.vibmc.inventory.WindowService.close(player, false);
+            for(ServerPlayer viewer:players.values()){
+                if(player.getUuid().equals(viewer.getCameraTargetUuid()))viewer.resetSpectatorCamera(true);
+            }
             player.resetSpectatorCamera(false);
+            World previous = player.getWorld();
+            World destination = previous.environment() == net.vibmc.world.WorldEnvironment.END
+                    ? VibMC.getInstance().getWorldManager().getMainWorld()
+                    : previous;
+            if (destination == null) destination = previous;
+            boolean changedWorld = destination != previous;
+            if (changedWorld) {
+                for (ServerPlayer online : players.values()) {
+                    if (online == player) continue;
+                    if (online.getWorld() == previous) {
+                        sendDestroyEntity(online.getUser(), player.getEntityId());
+                        sendDestroyEntity(player.getUser(), online.getEntityId());
+                    }
+                }
+                previous.removeEntity(player);
+                player.setWorld(destination);
+                player.getUser().setDimensionType(dimension(player));
+                destination.addEntity(player);
+            }
             player.respawn();
             player.resetChunkStreaming();
             sendRespawn(player.getUser(),player);
@@ -194,14 +282,33 @@ public class PlayerManager {
             sendStartWaitingForChunks(player.getUser());
             sendOpLevel(player.getUser(), player);
             sendInitialChunks(player);
+            if (!changedWorld) {
+                for (ServerPlayer online : players.values()) {
+                    if (online == player) continue;
+                    if (online.getWorld() == player.getWorld()) {
+                        sendDestroyEntity(online.getUser(), player.getEntityId());
+                        sendDestroyEntity(player.getUser(), online.getEntityId());
+                    }
+                }
+            }
             synchronizePlayerVisibility(player);
             sendWeather(player.getUser(),player.getWorld().weatherSystem().weather());
+            sendWorldInfo(player.getUser(), player);
         }
     }
 
     public void transferPlayer(ServerPlayer player, World destination) {
+        transferPlayer(player, destination, Double.NaN, Double.NaN, Double.NaN);
+    }
+
+    /**
+     * Moves a player to another world. If target coordinates are finite, the player lands there
+     * instead of the destination's default spawn point.
+     */
+    public void transferPlayer(ServerPlayer player, World destination, double targetX, double targetY, double targetZ) {
         synchronized (player) {
             if (destination == null || destination == player.getWorld()) return;
+            net.vibmc.inventory.WindowService.close(player, false);
             for(ServerPlayer viewer:players.values()){
                 if(player.getUuid().equals(viewer.getCameraTargetUuid()))viewer.resetSpectatorCamera(true);
             }
@@ -224,11 +331,28 @@ public class PlayerManager {
             player.resetChunkStreaming();
     
             sendRespawn(player.getUser(), player);
-            int spawnX = destination.environment() == net.vibmc.world.WorldEnvironment.NETHER ? 8 : 10;
-            int spawnZ = 8;
-            double spawnY = destination.environment() == net.vibmc.world.WorldEnvironment.NETHER
-                    ? 65.0 : destination.findSafeSpawnY(spawnX, spawnZ);
-            player.teleport(spawnX + 0.5, spawnY, spawnZ + 0.5);
+            double spawnX;
+            double spawnY;
+            double spawnZ;
+            if (Double.isFinite(targetX) && Double.isFinite(targetY) && Double.isFinite(targetZ)) {
+                spawnX = targetX;
+                spawnY = targetY;
+                spawnZ = targetZ;
+            } else {
+                if (destination.environment() == net.vibmc.world.WorldEnvironment.END) {
+                    int[] platform = destination.ensureEndSpawnPlatform();
+                    spawnX = platform[0] + 0.5;
+                    spawnY = platform[1];
+                    spawnZ = platform[2] + 0.5;
+                } else {
+                    int baseX = destination.environment() == net.vibmc.world.WorldEnvironment.NETHER ? 8 : 10;
+                    int baseZ = 8;
+                    spawnX = baseX + 0.5;
+                    spawnY = destination.findSafeSpawnY(baseX, baseZ);
+                    spawnZ = baseZ + 0.5;
+                }
+            }
+            player.teleport(spawnX, spawnY, spawnZ);
             // Respawn clears client-side inventory/selected slot/abilities even though the
             // authoritative ServerPlayer data survives the dimension transfer.
             sendPlayerAbilities(player.getUser(),player);
@@ -240,6 +364,7 @@ public class PlayerManager {
             sendInitialChunks(player);
             synchronizePlayerVisibility(player);
             sendWeather(player.getUser(), destination.weatherSystem().weather());
+            sendWorldInfo(player.getUser(), player);
         }
         }
 
@@ -257,6 +382,9 @@ public class PlayerManager {
             sendPlayerInfoAdd(joining.getUser(), online);
             sendPlayerInfoAdd(online.getUser(), joining);
             if (online.getWorld() == joining.getWorld()) {
+                // Idempotent resync: clear any stale client-side copies before spawning.
+                sendDestroyEntity(joining.getUser(), online.getEntityId());
+                sendDestroyEntity(online.getUser(), joining.getEntityId());
                 if (online.getGameModeEnum() != GameMode.SPECTATOR || joining.getGameModeEnum() == GameMode.SPECTATOR)
                     sendSpawnPlayer(joining.getUser(), online);
                 if (joining.getGameModeEnum() != GameMode.SPECTATOR || online.getGameModeEnum() == GameMode.SPECTATOR)
@@ -265,12 +393,29 @@ public class PlayerManager {
         }
     }
 
-    private void removePlayerVisibility(ServerPlayer leaving) {
+    public void removePlayerVisibility(ServerPlayer leaving) {
+        if (leaving == null) {
+            return;
+        }
+        UUID uuid = leaving.getUuid();
         for (ServerPlayer online : players.values()) {
-            if (online.getWorld() == leaving.getWorld()) {
-                sendDestroyEntity(online.getUser(), leaving.getEntityId());
+            if (online == leaving) {
+                continue;
             }
-            sendPlayerInfoRemove(online.getUser(), leaving.getUuid());
+            try {
+                if (online.getWorld() == leaving.getWorld()) {
+                    sendDestroyEntity(online.getUser(), leaving.getEntityId());
+                }
+            } catch (Throwable ignored) {
+                // Best-effort visibility cleanup during rollback/disconnect.
+            }
+            if (uuid != null) {
+                try {
+                    sendPlayerInfoRemove(online.getUser(), uuid);
+                } catch (Throwable ignored) {
+                    // Best-effort visibility cleanup during rollback/disconnect.
+                }
+            }
         }
     }
 
@@ -400,7 +545,7 @@ public class PlayerManager {
 
     public void broadcastPlayerPosition(ServerPlayer moving) {
         for (ServerPlayer online : players.values()) {
-            if (online != moving && online.getWorld() == moving.getWorld()) {
+            if (online != moving && online.getWorld() == moving.getWorld() && online.getUser() != null) {
                 sendEntityTeleport(online.getUser(), moving);
                 sendEntityHeadLook(online.getUser(), moving);
             }
@@ -426,7 +571,7 @@ public class PlayerManager {
         }
     }
 
-    private void sendPlayerInfoRemove(User user, UUID uuid) {
+    void sendPlayerInfoRemove(User user, UUID uuid) {
         if(user.getClientVersion().isNewerThanOrEquals(
                 com.github.retrooper.packetevents.protocol.player.ClientVersion.V_1_19_3))
             send(user,new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerPlayerInfoRemove(uuid));
@@ -452,7 +597,9 @@ public class PlayerManager {
     }
 
     private void sendEntityTeleport(User user, ServerPlayer player) {
-        send(user, absoluteMovePacket(user, player));
+        if (user == null || player == null) return;
+        com.github.retrooper.packetevents.wrapper.PacketWrapper<?> packet = absoluteMovePacket(user, player);
+        if (packet != null) send(user, packet);
     }
 
     /**
@@ -461,6 +608,7 @@ public class PlayerManager {
      */
     private static com.github.retrooper.packetevents.wrapper.PacketWrapper<?> absoluteMovePacket(
             User user, ServerPlayer player) {
+        if (user == null || player == null) return null;
         ClientVersion version = user.getClientVersion();
         Vector3d position = new Vector3d(player.getX(), player.getY(), player.getZ());
         if (version.isNewerThanOrEquals(ClientVersion.V_26_3)) {
@@ -484,31 +632,55 @@ public class PlayerManager {
         send(user,new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityHeadLook(player.getEntityId(),player.getYaw()));
     }
 
-    private void sendDestroyEntity(User user, int entityId) {
+    void sendDestroyEntity(User user, int entityId) {
         send(user,new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerDestroyEntities(entityId));
     }
 
     public void broadcastBlockChange(World world, int x, int y, int z, com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState state) {
         for (ServerPlayer player : players.values()) {
             if (player.getWorld() != world) continue;
-            User user = player.getUser();
-            int stateId=net.vibmc.network.packetevents.PacketEventsStateMappings.id(
-                    state,user.getClientVersion());
-            send(user,new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerBlockChange(
-                    new com.github.retrooper.packetevents.util.Vector3i(x,y,z),stateId));
+            try {
+                User user = player.getUser();
+                int stateId = net.vibmc.network.packetevents.PacketEventsStateMappings.id(
+                        state, user.getClientVersion());
+                send(user, new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerBlockChange(
+                        new com.github.retrooper.packetevents.util.Vector3i(x, y, z), stateId));
+            } catch (Throwable t) {
+                VibMC server = VibMC.getInstance();
+                if (server != null) {
+                    server.getLogger().warn("Failed to broadcast block change (%d,%d,%d) in %s to %s: %s",
+                            x, y, z, world == null ? "unknown" : world.name(), player.getUsername(), t.getMessage());
+                }
+            }
         }
     }
 
     public void broadcastMessage(String message) {
         for (ServerPlayer player : players.values()) {
-            player.sendMessage(message);
+            try {
+                player.sendMessage(message);
+            } catch (Throwable t) {
+                VibMC server = VibMC.getInstance();
+                if (server != null) {
+                    server.getLogger().warn("Failed to broadcast message to %s: %s",
+                            player.getUsername(), t.getMessage());
+                }
+            }
         }
     }
 
     public void broadcastMessage(String message, ServerPlayer exclude) {
         for (ServerPlayer player : players.values()) {
             if (player != exclude) {
-                player.sendMessage(message);
+                try {
+                    player.sendMessage(message);
+                } catch (Throwable t) {
+                    VibMC server = VibMC.getInstance();
+                    if (server != null) {
+                        server.getLogger().warn("Failed to broadcast message to %s: %s",
+                                player.getUsername(), t.getMessage());
+                    }
+                }
             }
         }
     }
@@ -575,24 +747,25 @@ public class PlayerManager {
         return (((long) x) << 32) ^ (z & 0xffffffffL);
     }
 
-    private void sendUnloadChunk(User user, int chunkX, int chunkZ) {
+    void sendUnloadChunk(User user, int chunkX, int chunkZ) {
         send(user,new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUnloadChunk(chunkX,chunkZ));
     }
 
-    private void sendViewDistance(User user,int distance){
+    void sendViewDistance(User user,int distance){
         if(user.getClientVersion().isNewerThanOrEquals(
                 com.github.retrooper.packetevents.protocol.player.ClientVersion.V_1_14))
             send(user,new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUpdateViewDistance(distance));
     }
 
-    private void sendViewPosition(User user,int chunkX,int chunkZ){
+    void sendViewPosition(User user,int chunkX,int chunkZ){
         if(user.getClientVersion().isNewerThanOrEquals(
                 com.github.retrooper.packetevents.protocol.player.ClientVersion.V_1_14))
             send(user,new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUpdateViewPosition(chunkX,chunkZ));
     }
 
-    private void sendJoinPackets(ServerPlayer player) {
+    void sendJoinPackets(ServerPlayer player) {
         User user = player.getUser();
+        if (user == null) return;
         World world = player.getWorld();
         // Warm up registry codec cache for this client version (now backed by PE + ViaVersion NBT)
         try {
@@ -625,28 +798,31 @@ public class PlayerManager {
         sendWeather(user, world.weatherSystem().weather());
     }
 
-    private void sendInitialChunks(ServerPlayer player) {
-        World world = player.getWorld();
-        int centerX = (int) Math.floor(player.getX()) >> 4;
-        int centerZ = (int) Math.floor(player.getZ()) >> 4;
-        int configuredViewDistance=VibMC.getInstance().getConfig().getViewDistance();
-        sendViewDistance(player.getUser(),configuredViewDistance);
-        sendViewPosition(player.getUser(),centerX,centerZ);
-        int viewDistance = Math.min(1, configuredViewDistance);
-        for (int radius = 0; radius <= viewDistance; radius++) {
-            for (int dx = -radius; dx <= radius; dx++) {
-                for (int dz = -radius; dz <= radius; dz++) {
-                    if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) continue;
-                    int chunkX = centerX + dx;
-                    int chunkZ = centerZ + dz;
-                    long key=chunkKey(chunkX,chunkZ);
-                    // PlayerManager publishes the player before login packets finish; the tick
-                    // thread may stream concurrently, so reserve the key before encoding/sending.
-                    if(player.getSentChunks().add(key))sendChunk(player, world, chunkX, chunkZ);
+    void sendInitialChunks(ServerPlayer player) {
+        synchronized (player) {
+            if (player.getLoadedChunkX() != Integer.MIN_VALUE) return;
+            World world = player.getWorld();
+            int centerX = (int) Math.floor(player.getX()) >> 4;
+            int centerZ = (int) Math.floor(player.getZ()) >> 4;
+            int configuredViewDistance=VibMC.getInstance().getConfig().getViewDistance();
+            sendViewDistance(player.getUser(),configuredViewDistance);
+            sendViewPosition(player.getUser(),centerX,centerZ);
+            int viewDistance = Math.min(1, configuredViewDistance);
+            for (int radius = 0; radius <= viewDistance; radius++) {
+                for (int dx = -radius; dx <= radius; dx++) {
+                    for (int dz = -radius; dz <= radius; dz++) {
+                        if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) continue;
+                        int chunkX = centerX + dx;
+                        int chunkZ = centerZ + dz;
+                        long key=chunkKey(chunkX,chunkZ);
+                        // Reserve the key before encoding/sending so concurrent tick streaming
+                        // cannot send the same chunk twice during initial join setup.
+                        if(player.getSentChunks().add(key))sendChunk(player, world, chunkX, chunkZ);
+                    }
                 }
             }
+            player.setLoadedChunk(centerX, centerZ);
         }
-        player.setLoadedChunk(centerX, centerZ);
     }
 
     private void sendRegistryTags(User user) {
@@ -696,8 +872,15 @@ public class PlayerManager {
 
     public void broadcastWorldTime(World world) {
         for (ServerPlayer player : players.values()) {
-            if (player.getWorld() == world) {
+            if (player.getWorld() != world) continue;
+            try {
                 sendWorldInfo(player.getUser(), player);
+            } catch (Throwable t) {
+                VibMC server = VibMC.getInstance();
+                if (server != null) {
+                    server.getLogger().warn("Failed to broadcast world time in %s to %s: %s",
+                            world == null ? "unknown" : world.name(), player.getUsername(), t.getMessage());
+                }
             }
         }
     }
@@ -714,7 +897,7 @@ public class PlayerManager {
         send(user,new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUpdateHealth(player.getHealth(),player.getFoodLevel(),player.getFoodSaturation()));
     }
 
-    private void sendChunk(ServerPlayer player, World world, int chunkX, int chunkZ) {
+    void sendChunk(ServerPlayer player, World world, int chunkX, int chunkZ) {
         if (player.hasChunkStreamingFailed()) return;
         com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerChunkData packet = null;
         try {
@@ -740,8 +923,15 @@ public class PlayerManager {
 
     public void broadcastWeather(World world, String weather) {
         for (ServerPlayer player : players.values()) {
-            if (player.getWorld() == world) {
+            if (player.getWorld() != world) continue;
+            try {
                 sendWeather(player.getUser(), weather);
+            } catch (Throwable t) {
+                VibMC server = VibMC.getInstance();
+                if (server != null) {
+                    server.getLogger().warn("Failed to broadcast weather '%s' in %s to %s: %s",
+                            weather, world == null ? "unknown" : world.name(), player.getUsername(), t.getMessage());
+                }
             }
         }
     }
@@ -757,16 +947,27 @@ public class PlayerManager {
         send(user,new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerChangeGameState(reason,value));
     }
 
-    private void sendOpLevel(User user, ServerPlayer player) {
-        // F3+F4 gamemode switcher and F3+N spectator toggle require op permission level.
-        // Vanilla sends EntityStatus with 24+level: 24=0, 25=1, 26=2 (WORLD_COMMANDS), 27=3, 28=4 (ADMIN).
-        // We grant level 4 (28) to all players so F3+F4 works without real op.
+    void sendOpLevel(User user, ServerPlayer player) {
+        // F3+F4 gamemode switcher and F3+N spectator toggle require the client op permission level.
+        // Vanilla sends EntityStatus with 24+level: 24=0, 25=1, 26=2, 27=3, 28=4.
+        int level = 0;
+        VibMC server = VibMC.getInstance();
+        if (server != null && server.getOperatorManager() != null
+                && player != null && player.getUuid() != null
+                && server.getOperatorManager().isOperator(player.getUuid())) {
+            level = 4;
+        }
         send(user, new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityStatus(
-                player.getEntityId(), 28));
+                player.getEntityId(), 24 + level));
+    }
+
+    public void updateOpLevel(ServerPlayer player) {
+        if (player == null || player.getUser() == null) return;
+        sendOpLevel(player.getUser(), player);
     }
 
 
-    private static void send(User user,com.github.retrooper.packetevents.wrapper.PacketWrapper<?> packet){user.sendPacket(packet);}
+    private static void send(User user,com.github.retrooper.packetevents.wrapper.PacketWrapper<?> packet){if(user!=null)user.sendPacket(packet);}
     private static com.github.retrooper.packetevents.protocol.world.Location location(ServerPlayer p){return new com.github.retrooper.packetevents.protocol.world.Location(p.getX(),p.getY(),p.getZ(),p.getYaw(),p.getPitch());}
     private static com.github.retrooper.packetevents.protocol.player.GameMode mode(ServerPlayer p){return com.github.retrooper.packetevents.protocol.player.GameMode.getById(p.getGameMode());}
     private static com.github.retrooper.packetevents.protocol.player.UserProfile profile(ServerPlayer p){return p.getUser().getProfile();}

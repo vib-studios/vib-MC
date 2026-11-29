@@ -136,19 +136,27 @@ public final class ViaMappings {
                 int[] at = pairs.at;
                 int[] to = pairs.values;
                 int[] out = new int[size];
+                // Empty shift list means identity mapping.
+                if (at.length == 0) {
+                    for (int id = 0; id < size; id++) {
+                        out[id] = id;
+                    }
+                    return out;
+                }
                 // Fill identity before first shift if needed
-                int idx = 0;
-                if (at.length > 0 && at[0] != 0) {
-                    int toFill = at[0];
+                if (at[0] > 0) {
+                    int toFill = Math.min(at[0], size);
                     for (int id = 0; id < toFill; id++) {
                         out[id] = id;
                     }
-                    idx = toFill;
                 }
                 for (int i = 0; i < at.length; i++) {
-                    int from = at[i];
-                    int toEnd = (i == at.length - 1) ? size : at[i + 1];
-                    int mappedId = to[i];
+                    int from = Math.max(at[i], 0);
+                    int toEnd = Math.min(i == at.length - 1 ? size : at[i + 1], size);
+                    // Sparse mappings (notably 1.12->1.13 items) may contain packed keys
+                    // outside this registry's id range; they cannot fit the dense array.
+                    if (from >= toEnd || from >= size) continue;
+                    int mappedId = to[i] + (from - at[i]);
                     for (int id = from; id < toEnd; id++) {
                         out[id] = mappedId++;
                     }
@@ -166,6 +174,9 @@ public final class ViaMappings {
                 int nextUnhandled = 0;
                 for (int i = 0; i < changesAt.length; i++) {
                     int changedId = changesAt[i];
+                    // CHANGES sections can carry packed keys beyond size (1.12->1.13 items).
+                    // Keep only entries addressable by this dense id array.
+                    if (changedId < 0 || changedId >= size) continue;
                     if (fillBetween) {
                         for (int id = nextUnhandled; id < changedId; id++) {
                             out[id] = id;
@@ -174,7 +185,7 @@ public final class ViaMappings {
                     }
                     out[changedId] = values[i];
                 }
-                if (fillBetween && nextUnhandled != size) {
+                if (fillBetween && nextUnhandled < size) {
                     for (int id = nextUnhandled; id < size; id++) {
                         out[id] = id;
                     }

@@ -69,6 +69,11 @@ public final class Inventory {
         return space;
     }
 
+    /** Alias for spaceFor - how many of this item can fit. */
+    public int roomFor(ItemStack item) {
+        return spaceFor(item);
+    }
+
     public void removeItem(int index, int amount) {
         check(index);
         if (amount <= 0 || slots[index].isEmpty()) return;

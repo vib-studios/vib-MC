@@ -1,4 +1,5 @@
 package net.vibmc.entity.mob;
+import com.github.retrooper.packetevents.protocol.world.states.defaulttags.BlockTags;
 
 import com.github.retrooper.packetevents.protocol.entity.type.EntityType;
 import com.github.retrooper.packetevents.protocol.entity.type.EntityTypes;
@@ -65,22 +66,56 @@ public final class MobProjectile extends Entity {
 
     /** Called by the owning mob immediately after the projectile is added to the world. */
     public static void spawnToViewers(MobProjectile projectile) {
-        VibMC server = VibMC.getInstance();
-        if (server == null) return;
-        for (ServerPlayer player : server.getPlayerManager().getOnlinePlayers()) {
-            if (!player.isInWorld() || player.getWorld() != projectile.getWorld()) continue;
-            double dx = player.getX() - projectile.getX();
-            double dy = player.getY() - projectile.getY();
-            double dz = player.getZ() - projectile.getZ();
-            if (dx * dx + dy * dy + dz * dz > VIEW_RADIUS * VIEW_RADIUS) continue;
+        if (projectile != null) projectile.updateVisibility();
+    }
+
+    private void updateVisibility() {
+        if (world == null) return;
+        java.util.List<Entity> entities = world.getEntities();
+        for (Entity entity : entities) {
+            if (!(entity instanceof ServerPlayer)) continue;
+            ServerPlayer player = (ServerPlayer) entity;
+            UUID id = player.getUuid();
+            boolean shouldSee = player.isInWorld() && player.getWorld() == world
+                    && distanceSq(player) <= VIEW_RADIUS * VIEW_RADIUS;
             User user = player.getUser();
-            Vector3d position = new Vector3d(projectile.getX(), projectile.getY(), projectile.getZ());
-            user.sendPacket(new WrapperPlayServerSpawnEntity(projectile.getEntityId(),
-                    Optional.of(projectile.getUuid()), projectile.projectileType, position,
-                    projectile.getPitch(), projectile.getYaw(), projectile.getYaw(), 0,
-                    Optional.of(projectile.velocity)));
-            projectile.viewers.add(player.getUuid());
+            if (shouldSee && user != null && !viewers.contains(id)) {
+                sendSpawn(user);
+                viewers.add(id);
+            } else if (!shouldSee && viewers.contains(id)) {
+                if (user != null) {
+                    user.sendPacket(new WrapperPlayServerDestroyEntities(entityId));
+                }
+                viewers.remove(id);
+            } else if (shouldSee && user == null) {
+                viewers.remove(id);
+            }
         }
+        viewers.removeIf(id -> findViewerInWorld(id) == null);
+    }
+
+    private void sendSpawn(User user) {
+        Vector3d position = new Vector3d(x, y, z);
+        user.sendPacket(new WrapperPlayServerSpawnEntity(entityId,
+                Optional.of(uuid), projectileType, position,
+                pitch, yaw, yaw, 0, Optional.of(velocity)));
+    }
+
+    private ServerPlayer findViewerInWorld(UUID id) {
+        if (world == null) return null;
+        for (Entity entity : world.getEntities()) {
+            if (!(entity instanceof ServerPlayer)) continue;
+            ServerPlayer player = (ServerPlayer) entity;
+            if (id.equals(player.getUuid()) && player.isInWorld() && player.getWorld() == world) return player;
+        }
+        return null;
+    }
+
+    private double distanceSq(ServerPlayer player) {
+        double dx = player.getX() - x;
+        double dy = player.getY() - y;
+        double dz = player.getZ() - z;
+        return dx * dx + dy * dy + dz * dz;
     }
 
     @Override
@@ -106,6 +141,8 @@ public final class MobProjectile extends Entity {
             return;
         }
         setPosition(nx, ny, nz);
+        updateVisibility();
+        if (!alive) return;
 
         if (target != null && target.isAlive() && target.getWorld() == world) {
             double dx = target.getX() - x;
@@ -123,18 +160,21 @@ public final class MobProjectile extends Entity {
             }
         }
 
-        VibMC server = VibMC.getInstance();
-        if (server != null) {
-            double fdx = x - lastBroadcastX, fdy = y - lastBroadcastY, fdz = z - lastBroadcastZ;
-            for (ServerPlayer player : server.getPlayerManager().getOnlinePlayers()) {
-                if (!viewers.contains(player.getUuid()) || player.getWorld() != world) continue;
+        double fdx = x - lastBroadcastX, fdy = y - lastBroadcastY, fdz = z - lastBroadcastZ;
+        if (Math.abs(fdx) + Math.abs(fdy) + Math.abs(fdz) > 0.0001) {
+            for (UUID id : new java.util.ArrayList<>(viewers)) {
+                ServerPlayer player = findViewerInWorld(id);
+                if (player == null || player.getUser() == null) {
+                    viewers.remove(id);
+                    continue;
+                }
                 player.getUser().sendPacket(new WrapperPlayServerEntityRelativeMove(entityId,
                         fdx, fdy, fdz, false));
             }
+            lastBroadcastX = x;
+            lastBroadcastY = y;
+            lastBroadcastZ = z;
         }
-        lastBroadcastX = x;
-        lastBroadcastY = y;
-        lastBroadcastZ = z;
     }
 
     /** Returns the first solid point on the way to the next position, or null if the path is clear. */
@@ -149,7 +189,7 @@ public final class MobProjectile extends Entity {
             double pz = z + dz * fraction;
             WrappedBlockState state = world.getBlockAt((int) Math.floor(px), (int) Math.floor(py),
                     (int) Math.floor(pz));
-            if (Blocks.isSolid(state)) return new double[]{px, py, pz};
+            if (blocksMovement(state)) return new double[]{px, py, pz};
         }
         return null;
     }
@@ -161,14 +201,12 @@ public final class MobProjectile extends Entity {
     }
 
     private void destroy() {
-        if (!alive) return;
+        if (!alive && viewers.isEmpty()) return;
         alive = false;
-        VibMC server = VibMC.getInstance();
-        if (server != null) {
-            for (ServerPlayer player : server.getPlayerManager().getOnlinePlayers()) {
-                if (viewers.contains(player.getUuid())) {
-                    player.getUser().sendPacket(new WrapperPlayServerDestroyEntities(entityId));
-                }
+        for (UUID id : new java.util.ArrayList<>(viewers)) {
+            ServerPlayer player = findViewerInWorld(id);
+            if (player != null && player.getUser() != null) {
+                player.getUser().sendPacket(new WrapperPlayServerDestroyEntities(entityId));
             }
         }
         viewers.clear();
@@ -179,4 +217,9 @@ public final class MobProjectile extends Entity {
     protected void onDeath() {
         destroy();
     }
+
+    private static boolean blocksMovement(WrappedBlockState state) {
+        return state != null && state.getType() != null && state.getType().isBlocking();
+    }
+
 }

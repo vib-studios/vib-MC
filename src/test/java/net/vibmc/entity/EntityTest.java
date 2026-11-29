@@ -1,4 +1,5 @@
 package net.vibmc.entity;
+import net.vibmc.world.Blocks;
 
 import net.vibmc.world.World;
 import org.junit.jupiter.api.Test;
@@ -36,10 +37,10 @@ class EntityTest {
         ServerPlayer player=new ServerPlayer(world,null,"Player",UUID.randomUUID());
         player.spawnAtSpawn();
         int x=(int)Math.floor(player.getX()),y=(int)Math.floor(player.getY()),z=(int)Math.floor(player.getZ());
-        assertTrue(net.vibmc.world.Blocks.same(world.getBlockAt(x,y,z),net.vibmc.world.Blocks.AIR));
-        assertTrue(net.vibmc.world.Blocks.same(world.getBlockAt(x,y+1,z),net.vibmc.world.Blocks.AIR));
-        assertFalse(net.vibmc.world.Blocks.same(world.getBlockAt(x,y-1,z),net.vibmc.world.Blocks.WATER));
-        assertFalse(net.vibmc.world.Blocks.same(world.getBlockAt(x,y-1,z),net.vibmc.world.Blocks.LAVA));
+        assertTrue(Blocks.same(world.getBlockAt(x,y,z),Blocks.state("air")));
+        assertTrue(Blocks.same(world.getBlockAt(x,y+1,z),Blocks.state("air")));
+        assertFalse(Blocks.same(world.getBlockAt(x,y-1,z),Blocks.state("water")));
+        assertFalse(Blocks.same(world.getBlockAt(x,y-1,z),Blocks.state("lava")));
     }
 
     @Test
@@ -50,7 +51,7 @@ class EntityTest {
             player.spawnAtSpawn();
             int x=(int)Math.floor(player.getX()),y=(int)Math.floor(player.getY()),z=(int)Math.floor(player.getZ());
             assertFalse(player.isSubmerged(),"seed "+seed+" spawned the player in water");
-            assertFalse(net.vibmc.world.Blocks.same(world.getBlockAt(x,y-1,z),net.vibmc.world.Blocks.WATER),
+            assertFalse(Blocks.same(world.getBlockAt(x,y-1,z),Blocks.state("water")),
                     "seed "+seed+" spawned the player standing on water");
             assertTrue(y>world.getSeaLevel(),"seed "+seed+" spawned the player at or below the water line");
         }
@@ -60,7 +61,7 @@ class EntityTest {
     void aPlayerStrandedInWaterIsMovedOntoDryLand(){
         World world=new World(42L,"stranded");
         ServerPlayer player=new ServerPlayer(world,null,"Player",UUID.randomUUID());
-        player.setPosition(-560.5,world.getSeaLevel(),-520.5);
+        player.setPosition(-1023.5,world.getSeaLevel(),-991.5);
         assertTrue(player.isSubmerged(),"test fixture must start the player under water");
 
         player.ensureSafePosition();
@@ -113,5 +114,46 @@ class EntityTest {
                 () -> player.setPosition(Double.NaN, 0, 0));
         assertThrows(IllegalArgumentException.class,
                 () -> player.setPosition(30_000_001, 0, 0));
+    }
+
+    @Test
+    void fallingIntoWaterResetsFallDistanceWithoutDamage() {
+        ServerPlayer player = new ServerPlayer(new World(42L, "fall-water"), null, "Player", UUID.randomUUID());
+        player.spawnAtSpawn();
+        player.setPositionAndRotation(player.getX(), 80.0, player.getZ(), 0.0f, 0.0f);
+        player.handleClientMovement(false); // prime lastClientY
+        player.setHealth(20.0f);
+
+        player.setPosition(player.getX(), 70.0, player.getZ());
+        player.handleClientMovement(false); // accumulates fall distance
+        float before = player.getHealth();
+
+        int waterY = (int) Math.floor(player.getY());
+        int bx = (int) Math.floor(player.getX());
+        int bz = (int) Math.floor(player.getZ());
+        player.getWorld().setBlockAt(bx, waterY, bz, Blocks.state("water"));
+        player.handleClientMovement(false); // touching fluid should reset
+
+        assertEquals(before, player.getHealth(), "landing in water should not deal fall damage");
+
+        player.getWorld().setBlockAt(bx, waterY, bz, Blocks.state("air"));
+        player.setPosition(player.getX(), waterY, player.getZ());
+        player.handleClientMovement(true); // later ground contact
+        assertEquals(before, player.getHealth(), "fall distance should not carry after water landing");
+    }
+
+    @Test
+    void fallingOntoGroundStillDealsFallDamage() {
+        ServerPlayer player = new ServerPlayer(new World(42L, "fall-ground"), null, "Player", UUID.randomUUID());
+        player.spawnAtSpawn();
+        player.setPositionAndRotation(player.getX(), 80.0, player.getZ(), 0.0f, 0.0f);
+        player.handleClientMovement(false);
+        player.setHealth(20.0f);
+
+        player.setPosition(player.getX(), 70.0, player.getZ());
+        player.handleClientMovement(false); // accumulate fall distance
+        player.handleClientMovement(true);  // ground landing
+
+        assertTrue(player.getHealth() < 20.0f, "ground landing should still apply fall damage");
     }
 }

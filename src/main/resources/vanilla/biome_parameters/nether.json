@@ -1,0 +1,47 @@
+{
+  "minecraft:nether_wastes": {
+    "temperature": 0.0,
+    "vegetation": 0.0,
+    "continentalness": 0.0,
+    "erosion": 0.0,
+    "depth": 0.0,
+    "weirdness": 0.0,
+    "offset": 0.0
+  },
+  "minecraft:soul_sand_valley": {
+    "temperature": -0.5,
+    "vegetation": 0.0,
+    "continentalness": 0.0,
+    "erosion": 0.0,
+    "depth": 0.0,
+    "weirdness": 0.0,
+    "offset": 0.0
+  },
+  "minecraft:crimson_forest": {
+    "temperature": 0.4,
+    "vegetation": 0.0,
+    "continentalness": 0.0,
+    "erosion": 0.0,
+    "depth": 0.0,
+    "weirdness": 0.0,
+    "offset": 0.0
+  },
+  "minecraft:warped_forest": {
+    "temperature": 0.0,
+    "vegetation": 0.5,
+    "continentalness": 0.0,
+    "erosion": 0.0,
+    "depth": 0.0,
+    "weirdness": 0.0,
+    "offset": 0.0
+  },
+  "minecraft:basalt_deltas": {
+    "temperature": 0.0,
+    "vegetation": -0.5,
+    "continentalness": 0.0,
+    "erosion": 0.0,
+    "depth": 0.0,
+    "weirdness": 0.0,
+    "offset": 0.0
+  }
+}

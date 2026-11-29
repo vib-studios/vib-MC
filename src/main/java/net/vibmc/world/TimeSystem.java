@@ -16,7 +16,9 @@ public class TimeSystem {
     }
 
     public void addTime(long ticks) {
-        setTimeOfDay(timeOfDay + ticks);
+        long base = Math.floorMod(timeOfDay, 24000L);
+        long delta = Math.floorMod(ticks, 24000L);
+        setTimeOfDay(base + delta);
     }
 
     public String phase() {

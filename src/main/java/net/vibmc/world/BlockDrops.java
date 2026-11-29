@@ -41,7 +41,17 @@ public final class BlockDrops {
         DROPS.put(StateTypes.EMERALD_ORE, ItemTypes.EMERALD);
         DROPS.put(StateTypes.REDSTONE_ORE, ItemTypes.REDSTONE);
         DROPS.put(StateTypes.LAPIS_ORE, ItemTypes.LAPIS_LAZULI);
+        DROPS.put(StateTypes.DEEPSLATE_COAL_ORE, ItemTypes.COAL);
+        DROPS.put(StateTypes.DEEPSLATE_DIAMOND_ORE, ItemTypes.DIAMOND);
+        DROPS.put(StateTypes.DEEPSLATE_EMERALD_ORE, ItemTypes.EMERALD);
+        DROPS.put(StateTypes.DEEPSLATE_REDSTONE_ORE, ItemTypes.REDSTONE);
+        DROPS.put(StateTypes.DEEPSLATE_LAPIS_ORE, ItemTypes.LAPIS_LAZULI);
         DROPS.put(StateTypes.OAK_LEAVES, ItemTypes.AIR);
+        DROPS.put(StateTypes.SPRUCE_LEAVES, ItemTypes.AIR);
+        DROPS.put(StateTypes.BIRCH_LEAVES, ItemTypes.AIR);
+        DROPS.put(StateTypes.JUNGLE_LEAVES, ItemTypes.AIR);
+        DROPS.put(StateTypes.ACACIA_LEAVES, ItemTypes.AIR);
+        DROPS.put(StateTypes.DARK_OAK_LEAVES, ItemTypes.AIR);
         DROPS.put(StateTypes.FIRE, ItemTypes.AIR);
         DROPS.put(StateTypes.NETHER_PORTAL, ItemTypes.AIR);
         DROPS.put(StateTypes.END_PORTAL, ItemTypes.AIR);
@@ -51,6 +61,8 @@ public final class BlockDrops {
         // Multi-item drops as {minimum, maximum}.
         DROP_AMOUNTS.put(StateTypes.REDSTONE_ORE, new int[]{4, 5});
         DROP_AMOUNTS.put(StateTypes.LAPIS_ORE, new int[]{4, 8});
+        DROP_AMOUNTS.put(StateTypes.DEEPSLATE_REDSTONE_ORE, new int[]{4, 5});
+        DROP_AMOUNTS.put(StateTypes.DEEPSLATE_LAPIS_ORE, new int[]{4, 8});
 
         // Tool requirements. Anything absent drops without a tool.
         PICKAXE_TIERS.put(StateTypes.STONE, Tier.WOOD);
@@ -65,6 +77,13 @@ public final class BlockDrops {
         PICKAXE_TIERS.put(StateTypes.DIAMOND_ORE, Tier.IRON);
         PICKAXE_TIERS.put(StateTypes.EMERALD_ORE, Tier.IRON);
         PICKAXE_TIERS.put(StateTypes.REDSTONE_ORE, Tier.IRON);
+        PICKAXE_TIERS.put(StateTypes.DEEPSLATE_COAL_ORE, Tier.WOOD);
+        PICKAXE_TIERS.put(StateTypes.DEEPSLATE_IRON_ORE, Tier.STONE);
+        PICKAXE_TIERS.put(StateTypes.DEEPSLATE_LAPIS_ORE, Tier.STONE);
+        PICKAXE_TIERS.put(StateTypes.DEEPSLATE_GOLD_ORE, Tier.IRON);
+        PICKAXE_TIERS.put(StateTypes.DEEPSLATE_DIAMOND_ORE, Tier.IRON);
+        PICKAXE_TIERS.put(StateTypes.DEEPSLATE_EMERALD_ORE, Tier.IRON);
+        PICKAXE_TIERS.put(StateTypes.DEEPSLATE_REDSTONE_ORE, Tier.IRON);
         PICKAXE_TIERS.put(StateTypes.OBSIDIAN, Tier.DIAMOND);
 
         PICKAXE_LEVELS.put(ItemTypes.WOODEN_PICKAXE, Tier.WOOD);
@@ -126,28 +145,30 @@ public final class BlockDrops {
 
     private static ItemStack dropIgnoringTool(WrappedBlockState block, ClientVersion version,
                                               Random random) {
-        if (block == null || Blocks.same(block, Blocks.AIR) || Blocks.isFluid(block)) return ItemStack.EMPTY;
+        if (block == null || Blocks.same(block, Blocks.state("air")) || (block != null && block.isFluid())) return ItemStack.EMPTY;
         Random source = random != null ? random : DROP_RANDOM;
         // Leaves are the only food source in a world with no farming or mobs, so they drop
         // apples more generously than vanilla's 0.5%.
-        if (block.getType() == StateTypes.OAK_LEAVES) {
+        if (block.getType() == StateTypes.OAK_LEAVES || block.getType() == StateTypes.DARK_OAK_LEAVES) {
             return source.nextInt(20) == 0
                     ? ItemStack.builder().type(ItemTypes.APPLE).amount(1)
                         .version(ClientVersion.V_1_12_2).build()
                     : ItemStack.EMPTY;
         }
+        boolean modern = version != null && version.isNewerThanOrEquals(ClientVersion.V_1_17);
         ItemType type = DROPS.get(block.getType());
         if (type == null) type = itemFor(block.getType());
-        if (block.getType() == StateTypes.IRON_ORE) {
-            boolean modern = version != null && version.isNewerThanOrEquals(ClientVersion.V_1_17);
+        if (block.getType() == StateTypes.IRON_ORE || block.getType() == StateTypes.DEEPSLATE_IRON_ORE) {
             type = modern ? ItemTypes.RAW_IRON : ItemTypes.IRON_ORE;
+        } else if (block.getType() == StateTypes.GOLD_ORE || block.getType() == StateTypes.DEEPSLATE_GOLD_ORE) {
+            type = modern ? ItemTypes.RAW_GOLD : ItemTypes.GOLD_ORE;
         }
         if (type == null || type == ItemTypes.AIR) return ItemStack.EMPTY;
         int amount = 1;
         int[] range = DROP_AMOUNTS.get(block.getType());
         if (range != null) amount = range[0] + source.nextInt(range[1] - range[0] + 1);
         // Gravel occasionally yields flint instead of itself, as in vanilla.
-        if (Blocks.same(block, Blocks.GRAVEL) && source.nextInt(10) == 0) type = ItemTypes.FLINT;
+        if (Blocks.same(block, Blocks.state("gravel")) && source.nextInt(10) == 0) type = ItemTypes.FLINT;
         return ItemStack.builder().type(type).amount(amount).version(ClientVersion.V_1_12_2).build();
     }
 

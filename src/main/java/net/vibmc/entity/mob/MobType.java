@@ -11,6 +11,7 @@ import net.vibmc.world.WorldEnvironment;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Definition of a mob that can live in the world. Values follow vanilla survival stats, with
@@ -170,10 +171,10 @@ public enum MobType {
 
     public static MobType byName(String name) {
         if (name == null) return null;
-        String normalized = name.toLowerCase(java.util.Locale.ROOT).replace("_", "").replace("-", "").replace(" ", "");
+        String normalized = name.toLowerCase(Locale.ROOT).replace("_", "").replace("-", "").replace(" ", "");
         for (MobType type : values()) {
-            String typeName = type.name().toLowerCase(java.util.Locale.ROOT).replace("_", "");
-            if (typeName.equals(normalized) || type.displayName().toLowerCase(java.util.Locale.ROOT)
+            String typeName = type.name().toLowerCase(Locale.ROOT).replace("_", "");
+            if (typeName.equals(normalized) || type.displayName().toLowerCase(Locale.ROOT)
                     .replace(" ", "").equals(normalized)) {
                 return type;
             }

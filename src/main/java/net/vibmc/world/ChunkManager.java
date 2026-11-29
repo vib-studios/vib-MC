@@ -2,10 +2,13 @@ package net.vibmc.world;
 
 import net.vibmc.server.VibMC;
 import net.vibmc.server.util.Logger;
+import net.vibmc.world.gen.vanilla.feature.VanillaFeatureRegistry;
 import net.vibmc.world.storage.WorldStorage;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -15,6 +18,8 @@ public final class ChunkManager {
     private final World world;
     private final WorldStorage storage;
     private final Map<Long, WorldChunk> loadedChunks = new ConcurrentHashMap<>();
+    /** Terrain-only neighbours kept separate while 3x3 feature decoration is running. */
+    private final Map<Long, WorldChunk> decorationChunks = Collections.synchronizedMap(new HashMap<Long, WorldChunk>());
 
     public ChunkManager(World world) {
         this(world, world.storage());
@@ -27,7 +32,30 @@ public final class ChunkManager {
 
     public WorldChunk getChunk(int chunkX, int chunkZ) {
         long key = chunkKey(chunkX, chunkZ);
-        return loadedChunks.computeIfAbsent(key, ignored -> loadOrGenerate(chunkX, chunkZ));
+        WorldChunk pending = decorationChunks.remove(key);
+        if (pending != null) loadedChunks.put(key, pending);
+        WorldChunk chunk = loadedChunks.computeIfAbsent(key, ignored -> loadOrGenerate(chunkX, chunkZ));
+        chunk.attachToManager(this);
+        if (!chunk.featuresDecorated() && world.generateStructures()) {
+            VanillaFeatureRegistry.decorate(chunk, world);
+            chunk.markFeaturesDecorated();
+        }
+        return chunk;
+    }
+
+    /** Gets or creates a terrain-only neighbour for cross-chunk feature writes. */
+    public WorldChunk getChunkForDecoration(int chunkX, int chunkZ) {
+        long key = chunkKey(chunkX, chunkZ);
+        WorldChunk chunk = loadedChunks.get(key);
+        if (chunk == null) chunk = decorationChunks.get(key);
+        if (chunk != null) {
+            chunk.attachToManager(this);
+            return chunk;
+        }
+        WorldChunk generated = WorldChunk.generate(world, chunkX, chunkZ, false);
+        generated.attachToManager(this);
+        WorldChunk existing = decorationChunks.putIfAbsent(key, generated);
+        return existing != null ? existing : generated;
     }
 
     private WorldChunk loadOrGenerate(int chunkX, int chunkZ) {
@@ -61,23 +89,28 @@ public final class ChunkManager {
         return loadedChunks.size();
     }
 
+
     /** Writes every loaded chunk that has unsaved changes. */
     public int saveAll() {
         int written = 0;
-        for (WorldChunk chunk : listLoadedChunks()) {
-            if (!chunk.isDirty()) {
+        for (WorldChunk chunk : loadedChunks.values()) {
+            com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState[] snapshot = chunk.snapshotForSave();
+            if (snapshot == null) {
                 continue;
             }
+            long key = chunkKey(chunk.chunkX(), chunk.chunkZ());
             try {
                 long start = System.nanoTime();
-                storage.writeChunk(chunk.chunkX(), chunk.chunkZ(), chunk.blocks());
+                storage.writeChunk(chunk.chunkX(), chunk.chunkZ(), snapshot);
                 long elapsed = System.nanoTime() - start;
                 if (elapsed > 50_000_000L) { // >50ms
                     warn("Slow chunk save %d,%d took %.2f ms", chunk.chunkX(), chunk.chunkZ(), elapsed / 1_000_000.0);
                 }
-                chunk.markSaved();
+                chunk.markSaveComplete();
                 written++;
-            } catch (IOException e) {
+            } catch (Exception e) {
+                loadedChunks.putIfAbsent(key, chunk);
+                chunk.markDirtyAfterFailedSave();
                 warn("Failed to save chunk %d,%d: %s (chunk remains dirty)", chunk.chunkX(), chunk.chunkZ(), e.getMessage());
             }
         }
@@ -92,26 +125,100 @@ public final class ChunkManager {
     public int unloadExcept(java.util.function.LongPredicate keep, boolean saveDirty) {
         int unloaded = 0;
         for (Map.Entry<Long, WorldChunk> entry : loadedChunks.entrySet()) {
-            if (keep.test(entry.getKey())) continue;
+            long key = entry.getKey();
+            if (keep.test(key)) continue;
             WorldChunk chunk = entry.getValue();
-            if (chunk.isDirty()) {
-                if (!saveDirty) continue;
-                try {
-                    storage.writeChunk(chunk.chunkX(), chunk.chunkZ(), chunk.blocks());
-                    chunk.markSaved();
-                } catch (IOException e) {
-                    warn("Failed to save chunk %d,%d before unloading: %s", chunk.chunkX(), chunk.chunkZ(), e);
+            synchronized (chunk) {
+                if (chunk.isSaveInFlight()) {
                     continue;
                 }
             }
-            if (loadedChunks.remove(entry.getKey(), chunk)) unloaded++;
+            if (!saveDirty) {
+                synchronized (chunk) {
+                    if (chunk.isDirty() || chunk.isSaveInFlight()) {
+                        loadedChunks.putIfAbsent(key, chunk);
+                        continue;
+                    }
+                }
+            } else {
+                com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState[] snapshot = chunk.snapshotForSave();
+                if (snapshot != null) {
+                    try {
+                        storage.writeChunk(chunk.chunkX(), chunk.chunkZ(), snapshot);
+                        chunk.markSaveComplete();
+                    } catch (Exception e) {
+                        loadedChunks.putIfAbsent(key, chunk);
+                        chunk.markDirtyAfterFailedSave();
+                        warn("Failed to save chunk %d,%d before unloading: %s", chunk.chunkX(), chunk.chunkZ(), e);
+                        continue;
+                    }
+                }
+            }
+            boolean removed;
+            synchronized (chunk) {
+                if (chunk.isDirty() || chunk.isSaveInFlight()) {
+                    continue;
+                }
+                removed = loadedChunks.remove(key, chunk);
+                if (removed) {
+                    chunk.markEvicted();
+                }
+            }
+            if (removed) {
+                boolean lostRace;
+                synchronized (chunk) {
+                    lostRace = chunk.isDirty() || chunk.isSaveInFlight();
+                }
+                if (lostRace) {
+                    loadedChunks.putIfAbsent(key, chunk);
+                    chunk.clearEvicted();
+                } else {
+                    unloaded++;
+                }
+            }
         }
         return unloaded;
     }
 
+    void reregisterEvictedChunk(WorldChunk chunk) {
+        long key = chunkKey(chunk.chunkX(), chunk.chunkZ());
+        loadedChunks.compute(key, (k, current) -> {
+            if (current == null || current == chunk) {
+                chunk.clearEvicted();
+                chunk.attachToManager(this);
+                return chunk;
+            }
+            synchronized (current) {
+                if (!current.isDirty() && !current.isSaveInFlight()) {
+                    chunk.clearEvicted();
+                    chunk.attachToManager(this);
+                    return chunk;
+                }
+            }
+            // Another live dirty/in-flight instance owns the cache entry. Keep it authoritative
+            // but make sure the evicted chunk remains reachable for future saves by restoring it
+            // only when the current entry is no longer present; mark current dirty as a safety net.
+            synchronized (current) {
+                current.markDirty();
+            }
+            warn("Evicted dirty chunk %d,%d collided with loaded chunk; kept loaded chunk dirty", chunk.chunkX(), chunk.chunkZ());
+            return current;
+        });
+        // If we lost the race to a different dirty chunk, ensure this chunk is still tracked.
+        WorldChunk current = loadedChunks.get(key);
+        if (current != chunk) {
+            synchronized (chunk) {
+                if (chunk.isDirty() || chunk.isSaveInFlight()) {
+                    loadedChunks.putIfAbsent(key, chunk);
+                    chunk.clearEvicted();
+                }
+            }
+        }
+    }
+
     public int getUnsavedChunkCount() {
         int dirty = 0;
-        for (WorldChunk chunk : listLoadedChunks()) {
+        for (WorldChunk chunk : loadedChunks.values()) {
             if (chunk.isDirty()) {
                 dirty++;
             }

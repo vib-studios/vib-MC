@@ -38,7 +38,7 @@ public final class Effects {
     /** Break sound plus the block's own particle burst, for everyone who can see it. */
     public static void blockBreak(World world, int x, int y, int z, WrappedBlockState broken) {
         VibMC server = VibMC.getInstance();
-        if (server == null || broken == null || Blocks.same(broken, Blocks.AIR)) return;
+        if (server == null || broken == null || Blocks.same(broken, Blocks.state("air"))) return;
         Vector3i position = new Vector3i(x, y, z);
         server.getPlayerManager().broadcastNear(world, x + 0.5, y + 0.5, z + 0.5, 48.0, player ->
                 new WrapperPlayServerEffect(EFFECT_BLOCK_BREAK, position,

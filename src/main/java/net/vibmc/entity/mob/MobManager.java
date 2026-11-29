@@ -1,5 +1,9 @@
 package net.vibmc.entity.mob;
+import com.github.retrooper.packetevents.protocol.world.states.defaulttags.BlockTags;
 
+import com.github.retrooper.packetevents.protocol.player.InteractionHand;
+import com.github.retrooper.packetevents.protocol.sound.SoundCategory;
+import com.github.retrooper.packetevents.protocol.sound.Sounds;
 import com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState;
 import net.vibmc.entity.Entity;
 import net.vibmc.entity.ServerPlayer;
@@ -7,6 +11,7 @@ import net.vibmc.inventory.Weapons;
 import net.vibmc.player.GameMode;
 import net.vibmc.server.VibMC;
 import net.vibmc.world.Blocks;
+import net.vibmc.world.Effects;
 import net.vibmc.world.World;
 import net.vibmc.world.WorldEnvironment;
 
@@ -81,23 +86,42 @@ public final class MobManager {
         double dy = mob.getY() - attacker.getY();
         double dz = mob.getZ() - attacker.getZ();
         if (dx * dx + dy * dy + dz * dz > 36.0) return false;
-        net.vibmc.world.Effects.swing(attacker,
-                com.github.retrooper.packetevents.protocol.player.InteractionHand.MAIN_HAND);
+        double sx = attacker.getX(), sy = attacker.getY() + 1.62, sz = attacker.getZ();
+        double tx = mob.getX(), ty = mob.getY() + (mob.type() == MobType.ENDERMAN ? 2.55 : 1.62),
+                tz = mob.getZ();
+        double ldx = tx - sx, ldy = ty - sy, ldz = tz - sz;
+        int steps = (int) Math.ceil(Math.max(Math.max(Math.abs(ldx), Math.abs(ldy)),
+                Math.abs(ldz)) / 0.25);
+        for (int step = 1; step < steps; step++) {
+            double fraction = (double) step / steps;
+            WrappedBlockState state = attacker.getWorld().getBlockAt(
+                    (int) Math.floor(sx + ldx * fraction),
+                    (int) Math.floor(sy + ldy * fraction),
+                    (int) Math.floor(sz + ldz * fraction));
+            if (blocksMovement(state)) return false;
+        }
+        Effects.swing(attacker, InteractionHand.MAIN_HAND);
         float damage = Weapons.attackDamage(attacker.getInventory().getSlot(attacker.getHeldItemSlot()));
         if (!mob.hurt(damage, attacker)) return false;
         if (attacker.getGameModeEnum() != GameMode.CREATIVE) attacker.addExhaustion(0.1f);
-        net.vibmc.world.Effects.sound(attacker.getWorld(), mob.getX(), mob.getY(), mob.getZ(),
-                com.github.retrooper.packetevents.protocol.sound.Sounds.ENTITY_PLAYER_ATTACK_STRONG,
-                com.github.retrooper.packetevents.protocol.sound.SoundCategory.PLAYER, 1.0f, 1.0f);
+        Effects.sound(attacker.getWorld(), mob.getX(), mob.getY(), mob.getZ(),
+                Sounds.ENTITY_PLAYER_ATTACK_STRONG, SoundCategory.PLAYER, 1.0f, 1.0f);
         return true;
     }
 
     /** Called once per server tick from the authoritative tick loop. */
     public void tick() {
         tickCounter++;
+        // Before the first dragon exists there is nothing to track, so skip a full mob scan on
+        // every tick. Once spawned, stop at the first living dragon instead of visiting all mobs.
         boolean dragonAlive = false;
-        for (Mob mob : mobs.values()) {
-            if (mob.type() == MobType.ENDER_DRAGON && mob.isAlive()) dragonAlive = true;
+        if (dragonSpawned) {
+            for (Mob mob : mobs.values()) {
+                if (mob.type() == MobType.ENDER_DRAGON && mob.isAlive()) {
+                    dragonAlive = true;
+                    break;
+                }
+            }
         }
         if (dragonSpawned && !dragonAlive) {
             dragonSpawned = false;
@@ -186,10 +210,10 @@ public final class MobManager {
     private static boolean isValidSpawn(World world, MobType type, int x, int z) {
         int y = world.findSafeSpawnY(x, z);
         WrappedBlockState floor = world.getBlockAt(x, y - 1, z);
-        if (floor == null || Blocks.isAir(floor) || Blocks.isFluid(floor)) return false;
+        if (floor == null || Blocks.inTag(floor, BlockTags.AIR) || (floor != null && floor.isFluid())) return false;
         for (int offset = 0; offset < Mob.requiredHeadroom(type); offset++) {
             WrappedBlockState block = world.getBlockAt(x, y + offset, z);
-            if (block == null || !Blocks.isAir(block)) return false;
+            if (block == null || !Blocks.inTag(block, BlockTags.AIR)) return false;
         }
         return true;
     }
@@ -218,4 +242,9 @@ public final class MobManager {
     }
 
     public int size() { return mobs.size(); }
+
+    private static boolean blocksMovement(WrappedBlockState state) {
+        return state != null && state.getType() != null && state.getType().isBlocking();
+    }
+
 }

@@ -1,4 +1,5 @@
 package net.vibmc.entity.mob;
+import com.github.retrooper.packetevents.protocol.world.states.defaulttags.BlockTags;
 
 import com.github.retrooper.packetevents.protocol.attribute.Attribute;
 import com.github.retrooper.packetevents.protocol.attribute.Attributes;
@@ -88,6 +89,7 @@ public class Mob extends Entity {
     private int explodeFuse = -1;
     private int hissTimer;
     private int teleportCooldown;
+    private int hurtCooldown;
     private int despawnTicks;
     private int fireTicks;
     private int environmentDamageTimer;
@@ -133,7 +135,8 @@ public class Mob extends Entity {
 
     /** Applies damage from a player and routes the client feedback packets. */
     public boolean hurt(float amount, ServerPlayer attacker) {
-        if (!isAlive() || amount <= 0 || !Float.isFinite(amount)) return false;
+        if (!isAlive() || isInvulnerable() || amount <= 0 || !Float.isFinite(amount) || hurtCooldown > 0) return false;
+        hurtCooldown = 10;
         if (attacker != null) {
             killer = attacker;
             if (type.behavior() == MobType.Behavior.PASSIVE) {
@@ -156,7 +159,7 @@ public class Mob extends Entity {
             Effects.sound(world, x, y, z, type.hurtSound(), SoundCategory.HOSTILE, 1.0f, 1.0f);
         }
         if (isAlive()) sendHealth();
-        if (type.behavior() == MobType.Behavior.TELEPORT && teleportCooldown <= 0) {
+        if (isAlive() && type.behavior() == MobType.Behavior.TELEPORT && teleportCooldown <= 0) {
             teleportAwayFrom(attacker);
         }
         if (!isAlive() && killer != null && type.hostile()) {
@@ -184,6 +187,7 @@ public class Mob extends Entity {
         if (!alive || world == null) return;
         if (attackCooldown > 0) attackCooldown--;
         if (teleportCooldown > 0) teleportCooldown--;
+        if (hurtCooldown > 0) hurtCooldown--;
         tickFleeTimers();
         if (ambientTimer-- <= 0) {
             ambientTimer = 80 + RANDOM.nextInt(120);
@@ -193,7 +197,9 @@ public class Mob extends Entity {
         }
 
         updateEnvironment();
-        updateTarget();
+        if (!alive) return;
+        List<ServerPlayer> players = playersInWorld();
+        updateTarget(players);
         if (explodeFuse > 0) {
             tickExplosion();
             if (!alive) return;
@@ -204,14 +210,23 @@ public class Mob extends Entity {
         }
         tickGraze();
         tickGravity();
-        updateVisibility();
+        updateVisibility(players);
         if (!alive) return;
         broadcastMovement();
     }
 
     // -- AI ------------------------------------------------------------------------------
 
+    /**
+     * No-arg form kept for callers (and lifecycle regressions) that drive a single AI tick
+     * without the frame's player snapshot. Tick() passes its own snapshot to the overload below
+     * so target and visibility use the same view of the world.
+     */
     private void updateTarget() {
+        updateTarget(playersInWorld());
+    }
+
+    private void updateTarget(List<ServerPlayer> players) {
         if (thinkTimer-- > 0 && target != null && target.isAlive()
                 && target.getWorld() == world && distanceSq(target) < followRangeSq() * 1.5
                 && (type.behavior() != MobType.Behavior.TELEPORT
@@ -235,7 +250,7 @@ public class Mob extends Entity {
                 return;
             }
             target = null;
-            for (ServerPlayer player : playersInWorld()) {
+            for (ServerPlayer player : players) {
                 if (player.getGameModeEnum() == net.vibmc.player.GameMode.SPECTATOR
                         || player.getGameModeEnum() == net.vibmc.player.GameMode.CREATIVE) continue;
                 if (distanceSq(player) > 16 * 16 || !isLookingAtMe(player)) continue;
@@ -254,7 +269,7 @@ public class Mob extends Entity {
         if (type.behavior() == MobType.Behavior.PASSIVE) return;
 
         double best = followRangeSq();
-        for (ServerPlayer player : playersInWorld()) {
+        for (ServerPlayer player : players) {
             if (player.getGameModeEnum() == net.vibmc.player.GameMode.SPECTATOR
                     || player.getGameModeEnum() == net.vibmc.player.GameMode.CREATIVE) continue;
             double d = distanceSq(player);
@@ -302,14 +317,8 @@ public class Mob extends Entity {
      * the world list also drops stale viewers when a player quits or changes dimension.
      */
     private List<ServerPlayer> playersInWorld() {
-        List<ServerPlayer> players = new ArrayList<>();
-        if (world == null) return players;
-        for (net.vibmc.entity.Entity entity : world.getEntities()) {
-            if (!(entity instanceof ServerPlayer)) continue;
-            ServerPlayer player = (ServerPlayer) entity;
-            if (player.isAlive() && player.isInWorld() && player.getWorld() == world) players.add(player);
-        }
-        return players;
+        if (world == null) return Collections.emptyList();
+        return world.playersInWorld();
     }
 
     private double distanceSq(ServerPlayer player) {
@@ -545,7 +554,7 @@ public class Mob extends Entity {
     private boolean isSolid(double bx, double by, double bz) {
         WrappedBlockState state = world.getBlockAt((int) Math.floor(bx), (int) Math.floor(by),
                 (int) Math.floor(bz));
-        return Blocks.isSolid(state);
+        return blocksMovement(state);
     }
 
     /**
@@ -556,8 +565,8 @@ public class Mob extends Entity {
         boolean exposed = world.environment() == WorldEnvironment.OVERWORLD
                 && world.getHighestBlockY((int) Math.floor(x), (int) Math.floor(z)) < y;
         if (type == MobType.ENDERMAN) {
-            boolean inWater = Blocks.isWater(world.getBlockAt((int) Math.floor(x),
-                    (int) Math.floor(y + 0.5), (int) Math.floor(z)));
+            boolean inWater = Blocks.isNamed(world.getBlockAt((int) Math.floor(x),
+                    (int) Math.floor(y + 0.5), (int) Math.floor(z)), "water");
             boolean inRain = exposed && !"clear".equals(world.weatherSystem().weather());
             if (inWater || inRain) {
                 if (++environmentDamageTimer >= 20) {
@@ -571,7 +580,9 @@ public class Mob extends Entity {
         }
 
         boolean undead = type == MobType.ZOMBIE || type == MobType.SKELETON;
-        if (undead && exposed && world.timeSystem().timeOfDay() < 12000) {
+        boolean daylightBurn = exposed && world.timeSystem().timeOfDay() < 12000
+                && "clear".equals(world.weatherSystem().weather());
+        if (undead && daylightBurn) {
             setOnFire(true);
             if (++fireTicks % 20 == 0) hurt(1.0f, null);
         } else {
@@ -598,8 +609,8 @@ public class Mob extends Entity {
         if (grazeTimer-- > 0 || !onGround) return;
         grazeTimer = 200 + RANDOM.nextInt(200);
         int bx = (int) Math.floor(x), by = (int) Math.floor(y) - 1, bz = (int) Math.floor(z);
-        if (!Blocks.same(world.getBlockAt(bx, by, bz), Blocks.GRASS)) return;
-        world.setBlockAndUpdate(bx, by, bz, Blocks.DIRT);
+        if (!Blocks.same(world.getBlockAt(bx, by, bz), Blocks.state("grass_block"))) return;
+        world.setBlockAndUpdate(bx, by, bz, Blocks.state("dirt"));
         Effects.sound(world, x, y, z, Sounds.ENTITY_GENERIC_EAT, SoundCategory.NEUTRAL, 0.8f, 1.0f);
     }
 
@@ -769,12 +780,12 @@ public class Mob extends Entity {
                     double dx = bx + 0.5 - x, dy = by + 0.5 - y, dz = bz + 0.5 - z;
                     if (dx * dx + dy * dy + dz * dz > radiusSq) continue;
                     WrappedBlockState state = world.getBlockAt(bx, by, bz);
-                    if (state == null || Blocks.isAir(state) || Blocks.isFluid(state)
-                            || Blocks.isBedrock(state) || Blocks.isEndPortal(state)
-                            || Blocks.isNetherPortal(state)) continue;
-                    world.blockEntities().remove(bx, by, bz);
+                    if (state == null || Blocks.inTag(state, BlockTags.AIR) || (state != null && state.isFluid())
+                            || Blocks.isNamed(state, "bedrock") || Blocks.isNamed(state, "end_portal")
+                            || Blocks.isNamed(state, "nether_portal")) continue;
+                    net.vibmc.world.BlockInteractionService.dropContainerContents(world, bx, by, bz);
                     BlockDrops.spawnDrop(world, bx, by, bz, state, null, null);
-                    world.setBlockAndUpdate(bx, by, bz, Blocks.AIR);
+                    world.setBlockAndUpdate(bx, by, bz, Blocks.state("air"));
                 }
             }
         }
@@ -834,15 +845,26 @@ public class Mob extends Entity {
 
     // -- Visibility and packets ----------------------------------------------------------
 
+    /** No-arg compatibility entry point; see {@link #updateTarget()} for why it is retained. */
     private void updateVisibility() {
-        List<ServerPlayer> players = playersInWorld();
-        Set<UUID> present = new HashSet<>();
+        updateVisibility(playersInWorld());
+    }
+
+    private void updateVisibility(List<ServerPlayer> players) {
+        Set<UUID> present = new HashSet<>(players.size() * 2);
+        double nearestSq = Double.MAX_VALUE;
         for (ServerPlayer player : players) {
             present.add(player.getUuid());
-            boolean shouldSee = distanceSq(player) <= VIEW_RADIUS_SQ;
+            double dSq = distanceSq(player);
+            if (dSq < nearestSq) nearestSq = dSq;
+            boolean shouldSee = dSq <= VIEW_RADIUS_SQ;
             if (shouldSee && !viewers.contains(player.getUuid()) && player.getUser() != null) {
+                boolean firstViewer = viewers.isEmpty();
                 spawnTo(player);
                 viewers.add(player.getUuid());
+                if (firstViewer) {
+                    resetBroadcastBaseline();
+                }
             } else if (!shouldSee && viewers.contains(player.getUuid())) {
                 if (player.getUser() != null) {
                     player.getUser().sendPacket(new WrapperPlayServerDestroyEntities(entityId));
@@ -859,7 +881,7 @@ public class Mob extends Entity {
         boolean busy = explodeFuse >= 0 || fleeTicks > 0
                 || (target != null && target.isAlive() && target.getWorld() == world);
         if (!busy && type != MobType.ENDER_DRAGON
-                && distanceToNearestPlayerSq() > DESPAWN_DISTANCE_SQ) {
+                && nearestSq > DESPAWN_DISTANCE_SQ) {
             despawnTicks++;
             if (despawnTicks > DESPAWN_TICKS) despawn();
         } else {
@@ -867,11 +889,7 @@ public class Mob extends Entity {
         }
     }
 
-    private double distanceToNearestPlayerSq() {
-        double nearest = Double.MAX_VALUE;
-        for (ServerPlayer player : playersInWorld()) nearest = Math.min(nearest, distanceSq(player));
-        return nearest;
-    }
+
 
     private void despawn() {
         alive = false;
@@ -901,12 +919,6 @@ public class Mob extends Entity {
                             ItemStack.builder().type(type.mainHandItem()).amount(1).build()))));
         }
         user.sendPacket(attributesPacket(version));
-        lastBroadcastX = x;
-        lastBroadcastY = y;
-        lastBroadcastZ = z;
-        lastBroadcastYaw = yaw;
-        lastBroadcastPitch = pitch;
-        lastBroadcastHeadYaw = headYaw;
     }
 
     private void destroyForAllViewers() {
@@ -916,6 +928,15 @@ public class Mob extends Entity {
             }
         }
         viewers.clear();
+    }
+
+    private void resetBroadcastBaseline() {
+        lastBroadcastX = x;
+        lastBroadcastY = y;
+        lastBroadcastZ = z;
+        lastBroadcastYaw = yaw;
+        lastBroadcastPitch = pitch;
+        lastBroadcastHeadYaw = headYaw;
     }
 
     private void broadcastMovement() {
@@ -1049,16 +1070,27 @@ public class Mob extends Entity {
 
     private void broadcastNear(java.util.function.Function<ServerPlayer, PacketWrapper<?>> factory) {
         if (world == null) return;
+        net.vibmc.server.VibMC server = net.vibmc.server.VibMC.getInstance();
+        net.vibmc.player.PlayerManager pm = server != null ? server.getPlayerManager() : null;
         double limit = VIEW_RADIUS * VIEW_RADIUS;
-        for (net.vibmc.entity.Entity entity : world.getEntities()) {
-            if (!(entity instanceof ServerPlayer)) continue;
-            ServerPlayer viewer = (ServerPlayer) entity;
-            if (!viewer.isInWorld() || !viewers.contains(viewer.getUuid())) continue;
+        for (UUID id : viewers) {
+            ServerPlayer viewer = pm != null ? pm.getPlayer(id) : findViewerInWorld(id);
+            if (viewer == null || !viewer.isInWorld() || viewer.getWorld() != world || viewer.getUser() == null) continue;
             double dx = viewer.getX() - x, dy = viewer.getY() - y, dz = viewer.getZ() - z;
             if (dx * dx + dy * dy + dz * dz > limit) continue;
             PacketWrapper<?> packet = factory.apply(viewer);
-            if (packet != null && viewer.getUser() != null) viewer.getUser().sendPacket(packet);
+            if (packet != null) viewer.getUser().sendPacket(packet);
         }
+    }
+
+    private ServerPlayer findViewerInWorld(UUID id) {
+        if (world == null) return null;
+        for (Entity entity : world.getEntities()) {
+            if (!(entity instanceof ServerPlayer)) continue;
+            ServerPlayer player = (ServerPlayer) entity;
+            if (id.equals(player.getUuid())) return player;
+        }
+        return null;
     }
 
     private static float lerpAngle(float current, float target, float factor) {
@@ -1116,4 +1148,9 @@ public class Mob extends Entity {
     public boolean isProvoked() { return provoked; }
     public boolean isOnFire() { return onFire; }
     public ServerPlayer target() { return target; }
+
+    private static boolean blocksMovement(WrappedBlockState state) {
+        return state != null && state.getType() != null && state.getType().isBlocking();
+    }
+
 }

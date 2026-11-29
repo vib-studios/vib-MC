@@ -34,37 +34,37 @@ class SurvivalMechanicsTest {
 
     @Test
     void stoneNeedsAPickaxeAndYieldsCobblestone() {
-        assertTrue(BlockDrops.drop(Blocks.STONE, ItemStack.EMPTY, RANDOM).isEmpty(),
+        assertTrue(BlockDrops.drop(Blocks.state("stone"), ItemStack.EMPTY, RANDOM).isEmpty(),
                 "bare hands get nothing out of stone");
-        ItemStack dropped = BlockDrops.drop(Blocks.STONE, stack(ItemTypes.WOODEN_PICKAXE), RANDOM);
+        ItemStack dropped = BlockDrops.drop(Blocks.state("stone"), stack(ItemTypes.WOODEN_PICKAXE), RANDOM);
         assertEquals(ItemTypes.COBBLESTONE, dropped.getType());
     }
 
     @Test
     void oresRespectTheirToolTier() {
-        assertTrue(BlockDrops.drop(Blocks.DIAMOND_ORE, stack(ItemTypes.STONE_PICKAXE), RANDOM).isEmpty(),
+        assertTrue(BlockDrops.drop(Blocks.state("diamond_ore"), stack(ItemTypes.STONE_PICKAXE), RANDOM).isEmpty(),
                 "a stone pickaxe cannot harvest diamond");
         assertEquals(ItemTypes.DIAMOND,
-                BlockDrops.drop(Blocks.DIAMOND_ORE, stack(ItemTypes.IRON_PICKAXE), RANDOM).getType());
+                BlockDrops.drop(Blocks.state("diamond_ore"), stack(ItemTypes.IRON_PICKAXE), RANDOM).getType());
         assertEquals(ItemTypes.RAW_IRON,
-                BlockDrops.drop(Blocks.IRON_ORE, stack(ItemTypes.STONE_PICKAXE), RANDOM).getType(),
+                BlockDrops.drop(Blocks.state("iron_ore"), stack(ItemTypes.STONE_PICKAXE), RANDOM).getType(),
                 "modern clients get raw iron from iron ore");
         assertEquals(ItemTypes.IRON_ORE,
-                BlockDrops.drop(Blocks.IRON_ORE, stack(ItemTypes.STONE_PICKAXE),
+                BlockDrops.drop(Blocks.state("iron_ore"), stack(ItemTypes.STONE_PICKAXE),
                         ClientVersion.V_1_12_2, RANDOM).getType(),
                 "legacy clients still receive the ore block they can smelt");
         assertEquals(ItemTypes.COAL,
-                BlockDrops.drop(Blocks.COAL_ORE, stack(ItemTypes.WOODEN_PICKAXE), RANDOM).getType());
+                BlockDrops.drop(Blocks.state("coal_ore"), stack(ItemTypes.WOODEN_PICKAXE), RANDOM).getType());
     }
 
     @Test
     void grassDropsDirtAndDiggingNeedsNoTool() {
-        assertEquals(ItemTypes.DIRT, BlockDrops.drop(Blocks.GRASS, ItemStack.EMPTY, RANDOM).getType());
+        assertEquals(ItemTypes.DIRT, BlockDrops.drop(Blocks.state("grass_block"), ItemStack.EMPTY, RANDOM).getType());
     }
 
     @Test
     void redstoneYieldsSeveralDust() {
-        ItemStack dropped = BlockDrops.drop(Blocks.REDSTONE_ORE, stack(ItemTypes.IRON_PICKAXE), RANDOM);
+        ItemStack dropped = BlockDrops.drop(Blocks.state("redstone_ore"), stack(ItemTypes.IRON_PICKAXE), RANDOM);
         assertEquals(ItemTypes.REDSTONE, dropped.getType());
         assertTrue(dropped.getAmount() >= 4 && dropped.getAmount() <= 5,
                 "redstone ore drops 4-5 dust, got " + dropped.getAmount());
@@ -74,14 +74,14 @@ class SurvivalMechanicsTest {
     void blocksThatDropThemselvesResolveTheirItem() {
         // Block-state names are not namespaced but item names are; the generic fallback used
         // to look up the bare name only, so every one of these silently dropped nothing.
-        assertEquals(ItemTypes.SAND, BlockDrops.drop(Blocks.SAND, ItemStack.EMPTY, RANDOM).getType());
-        assertEquals(ItemTypes.DIRT, BlockDrops.drop(Blocks.DIRT, ItemStack.EMPTY, RANDOM).getType());
-        assertEquals(ItemTypes.OAK_LOG, BlockDrops.drop(Blocks.WOOD, ItemStack.EMPTY, RANDOM).getType());
-        assertEquals(ItemTypes.OAK_PLANKS, BlockDrops.drop(Blocks.OAK_PLANKS, ItemStack.EMPTY, RANDOM).getType());
-        assertEquals(ItemTypes.CHEST, BlockDrops.drop(Blocks.CHEST, ItemStack.EMPTY, RANDOM).getType());
-        assertEquals(ItemTypes.CACTUS, BlockDrops.drop(Blocks.CACTUS, ItemStack.EMPTY, RANDOM).getType());
+        assertEquals(ItemTypes.SAND, BlockDrops.drop(Blocks.state("sand"), ItemStack.EMPTY, RANDOM).getType());
+        assertEquals(ItemTypes.DIRT, BlockDrops.drop(Blocks.state("dirt"), ItemStack.EMPTY, RANDOM).getType());
+        assertEquals(ItemTypes.OAK_LOG, BlockDrops.drop(Blocks.state("oak_log"), ItemStack.EMPTY, RANDOM).getType());
+        assertEquals(ItemTypes.OAK_PLANKS, BlockDrops.drop(Blocks.state("oak_planks"), ItemStack.EMPTY, RANDOM).getType());
+        assertEquals(ItemTypes.CHEST, BlockDrops.drop(Blocks.state("chest"), ItemStack.EMPTY, RANDOM).getType());
+        assertEquals(ItemTypes.CACTUS, BlockDrops.drop(Blocks.state("cactus"), ItemStack.EMPTY, RANDOM).getType());
         assertEquals(ItemTypes.OBSIDIAN,
-                BlockDrops.drop(Blocks.OBSIDIAN, stack(ItemTypes.DIAMOND_PICKAXE), RANDOM).getType());
+                BlockDrops.drop(Blocks.state("obsidian"), stack(ItemTypes.DIAMOND_PICKAXE), RANDOM).getType());
     }
 
     @Test
@@ -89,11 +89,10 @@ class SurvivalMechanicsTest {
         // A placed chest carries a facing property, so an exact state comparison misses it
         // and the window never opens.
         com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState facing =
-                Blocks.CHEST.clone();
+                Blocks.state("chest").clone();
         facing.setFacing(com.github.retrooper.packetevents.protocol.world.BlockFace.EAST);
-        assertFalse(Blocks.same(facing, Blocks.CHEST), "a rotated chest is a different state");
-        assertTrue(Blocks.isType(facing,
-                com.github.retrooper.packetevents.protocol.world.states.type.StateTypes.CHEST),
+        assertFalse(Blocks.same(facing, Blocks.state("chest")), "a rotated chest is a different state");
+        assertTrue(Blocks.isNamed(facing, "chest"),
                 "but it is still a chest");
     }
 

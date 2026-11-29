@@ -1,4 +1,5 @@
 package net.vibmc.world.storage;
+import net.vibmc.world.Blocks;
 
 import com.github.retrooper.packetevents.protocol.item.ItemStack;
 import net.vibmc.entity.Entity;
@@ -62,13 +63,17 @@ public class WorldStorage {
     private static final int MAX_ITEM_AGE = 6000;
     private static final int MAX_FUSE_TICKS = 30;
     private static final int CHUNK_MAGIC = 0x5642434B;  // "VBCK"
-    /** Version 3 stores states in the latest PacketEvents registry, not the 1.12.2 space. */
-    private static final int FORMAT_VERSION = 3;
+    /** Version 3 stores states in the latest PacketEvents registry, 0..255. Version 4 stores -64..319. */
+    private static final int FORMAT_VERSION = 4;
+    private static final int CHUNK_VERSION_LEGACY_256 = 3;
 
-    /** 16 x 16 x 256, matching WorldChunk's block array. */
-    private static final int BLOCKS_PER_CHUNK = 16 * 16 * 256;
-    private static final long MAX_CHUNK_FILE_BYTES = 8L << 20;
+    /** 16 x 16 x 384, matching WorldChunk's block array for -64..319. */
+    private static final int BLOCKS_PER_CHUNK = 16 * 16 * 384;
+    private static final int LEGACY_BLOCKS_PER_CHUNK = 16 * 16 * 256;
+    private static final int MAX_BLOCKS_PER_CHUNK = BLOCKS_PER_CHUNK;
+    private static final long MAX_CHUNK_FILE_BYTES = 12L << 20;
     private static final long MAX_CONTAINER_FILE_BYTES = 16L << 20;
+    private static final long MAX_ENTITY_FILE_BYTES = 16L << 20;
     private static final long MAX_LEVEL_FILE_BYTES = 256 * 1024;
     private static final int MAX_WEATHER_BYTES = 64;
 
@@ -101,36 +106,38 @@ public class WorldStorage {
         }
         try (DataInputStream in = new DataInputStream(
                 new BufferedInputStream(Files.newInputStream(levelFile)))) {
+            return readLevel(in);
+        }
+    }
+
+    static LevelData readLevel(DataInputStream in) throws IOException {
+        try {
             int magic = in.readInt();
             if (magic != LEVEL_MAGIC) {
                 throw new IOException("not a vib-MC level.dat (magic " + Integer.toHexString(magic) + ")");
             }
             int version = in.readInt();
-            if (version != FORMAT_VERSION) {
+            if (version != FORMAT_VERSION && version != CHUNK_VERSION_LEGACY_256) {
                 throw new IOException("unsupported level.dat version " + version);
             }
             long seed = in.readLong();
             long worldTime = in.readLong();
             long timeOfDay = in.readLong();
             String weather = readBoundedString(in, MAX_WEATHER_BYTES, "weather");
-            // Reject unexpected trailing data if present
-            try {
-                if (in.available() > 0) {
-                    int b = in.read();
-                    if (b != -1) {
-                        throw new IOException("unexpected trailing data in level.dat");
-                    }
-                }
-            } catch (IOException e) {
-                if (e.getMessage() != null && e.getMessage().contains("trailing")) throw e;
+            // Reject unexpected trailing data. Any real I/O error here must propagate -
+            // swallowing it would accept corrupted level data.
+            if (in.read() != -1) {
+                throw new IOException("unexpected trailing data in level.dat");
             }
             return new LevelData(seed, worldTime, timeOfDay, weather);
+        } catch (RuntimeException e) {
+            throw new IOException("failed to read level.dat", e);
         }
     }
 
     public void writeLevel(LevelData level) throws IOException {
         prepare();
-        Path tmp = levelFile.resolveSibling("level.dat.tmp");
+        Path tmp = Files.createTempFile(worldDir, "level.dat-", ".tmp");
         try (DataOutputStream out = new DataOutputStream(
                 new BufferedOutputStream(Files.newOutputStream(tmp)))) {
             out.writeInt(LEVEL_MAGIC);
@@ -141,10 +148,35 @@ public class WorldStorage {
             writeBoundedString(out, level.weather(), MAX_WEATHER_BYTES, "weather");
         }
         try {
+            beforeMove(tmp, levelFile);
             moveIntoPlace(tmp, levelFile);
         } finally {
             Files.deleteIfExists(tmp);
         }
+    }
+
+    /**
+     * Moves a corrupt/unreadable level.dat aside so the operator can inspect it.
+     * The file is never deleted; startup should fail after quarantining so a new
+     * seed is not silently generated over an existing world.
+     */
+    public Path quarantineCorruptLevelData() throws IOException {
+        if (!Files.exists(levelFile)) {
+            throw new IOException("level.dat is missing: " + levelFile);
+        }
+        Path quarantineDir = worldDir.resolve("corrupt");
+        Files.createDirectories(quarantineDir);
+        String base = "level.dat." + System.currentTimeMillis() + ".corrupt";
+        Path target = quarantineDir.resolve(base);
+        for (int suffix = 1; Files.exists(target); suffix++) {
+            target = quarantineDir.resolve(base + "." + suffix);
+        }
+        try {
+            Files.move(levelFile, target, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException ignored) {
+            Files.move(levelFile, target);
+        }
+        return target;
     }
 
     /**
@@ -161,7 +193,7 @@ public class WorldStorage {
             Files.deleteIfExists(target);
             return;
         }
-        Path temporary = worldDir.resolve("containers.dat.tmp");
+        Path temporary = Files.createTempFile(worldDir, "containers.dat-", ".tmp");
         try {
             try (DataOutputStream output = new DataOutputStream(new BufferedOutputStream(
                     new GZIPOutputStream(Files.newOutputStream(temporary))))) {
@@ -186,7 +218,8 @@ public class WorldStorage {
                     InventoryCodec.writeSlots(output, gridSlots(entry.getValue()));
                 }
             }
-            move(temporary, target);
+            beforeMove(temporary, target);
+            moveIntoPlace(temporary, target);
         } finally {
             Files.deleteIfExists(temporary);
         }
@@ -196,80 +229,200 @@ public class WorldStorage {
         Path source = worldDir.resolve("containers.dat");
         if (!Files.isRegularFile(source)) return;
         if (Files.size(source) > MAX_CONTAINER_FILE_BYTES) {
-            throw new IOException("containers.dat exceeds size limit");
+            IOException ex = new IOException("containers.dat exceeds size limit");
+            quarantineCorruptContainerFile(source, ex);
+            throw ex;
         }
+        ParsedContainers parsed;
         try (DataInputStream input = new DataInputStream(new BufferedInputStream(
                 new GZIPInputStream(Files.newInputStream(source))))) {
-            if (!InventoryCodec.readHeader(input, CONTAINER_MAGIC)) {
-                throw new IOException("unsupported container version");
-            }
-            int chestCount = readCount(input, MAX_CONTAINERS, "container");
-            for (int index = 0; index < chestCount; index++) {
-                long position = input.readLong();
-                ItemStack[] slots = InventoryCodec.readSlots(input);
-                if (slots.length > MAX_CONTAINER_SLOTS) {
-                    throw new IOException("invalid container slot count " + slots.length);
-                }
-                net.vibmc.inventory.Inventory chest = entities.container(
-                        net.vibmc.world.BlockEntities.unpackX(position),
-                        net.vibmc.world.BlockEntities.unpackY(position),
-                        net.vibmc.world.BlockEntities.unpackZ(position),
-                        "Chest", Math.max(1, slots.length));
-                chest.load(slots);
-            }
-            int furnaceCount = readCount(input, MAX_CONTAINERS, "furnace");
-            for (int index = 0; index < furnaceCount; index++) {
-                long position = input.readLong();
-                ItemStack[] slots = InventoryCodec.readSlots(input);
-                if (slots.length > MAX_CONTAINER_SLOTS) {
-                    throw new IOException("invalid container slot count " + slots.length);
-                }
-                net.vibmc.world.Furnace furnace = entities.furnace(
-                        net.vibmc.world.BlockEntities.unpackX(position),
-                        net.vibmc.world.BlockEntities.unpackY(position),
-                        net.vibmc.world.BlockEntities.unpackZ(position));
-                furnace.slots().load(slots);
-                int burnTime = input.readInt();
-                int burnTimeTotal = input.readInt();
-                int cookTime = input.readInt();
-                if (burnTime < 0 || burnTimeTotal < 0 || cookTime < 0) {
-                    throw new IOException("invalid furnace times");
-                }
-                furnace.restoreState(burnTime, burnTimeTotal, cookTime);
-            }
-            // Try to detect trailing data
-            try {
-                if (input.available() > 0) {
-                    int b = input.read();
-                    if (b != -1) {
-                        throw new IOException("unexpected trailing data in containers.dat");
-                    }
-                }
-            } catch (IOException e) {
-                if (e.getMessage() != null && e.getMessage().contains("trailing")) throw e;
-            }
-            }
-            int tableCount = readCount(input, MAX_CONTAINERS, "crafting table");
-            for (int index = 0; index < tableCount; index++) {
-                long position = input.readLong();
-                ItemStack[] slots = InventoryCodec.readSlots(input);
-                net.vibmc.crafting.CraftingGrid grid = entities.craftingTable(
-                        net.vibmc.world.BlockEntities.unpackX(position),
-                        net.vibmc.world.BlockEntities.unpackY(position),
-                        net.vibmc.world.BlockEntities.unpackZ(position));
-                for (int slot = 0; slot < slots.length && slot < grid.size(); slot++) {
-                    grid.setSlot(slot, slots[slot]);
-                }
-            }
-            if (input.read() != -1) throw new IOException("trailing bytes in container data");
+            parsed = parseContainers(input);
         } catch (IOException | RuntimeException error) {
-            // A container file from an older format is not worth migrating. Discard it so the
-            // world can start cleanly instead of failing every login.
-            try {
-                Files.deleteIfExists(source);
-            } catch (IOException ignored) {
-                // Nothing else can be done if the file is not writable.
+            if (isCorruptionReadFailure(error)) {
+                IOException ex = error instanceof IOException
+                        ? (IOException) error
+                        : new IOException("failed to read containers.dat", error);
+                quarantineCorruptContainerFile(source, ex);
+                throw ex;
             }
+            if (error instanceof IOException) throw (IOException) error;
+            throw new IOException("failed to read containers.dat", error);
+        }
+        try {
+            applyContainers(entities, parsed);
+        } catch (RuntimeException error) {
+            throw new IOException("failed to apply containers.dat", error);
+        }
+    }
+
+    private ParsedContainers parseContainers(DataInputStream input) throws IOException {
+        if (!InventoryCodec.readHeader(input, CONTAINER_MAGIC)) {
+            throw new IOException("unsupported container version");
+        }
+        ParsedContainers parsed = new ParsedContainers();
+        int chestCount = readCount(input, MAX_CONTAINERS, "container");
+        for (int index = 0; index < chestCount; index++) {
+            long position = input.readLong();
+            ItemStack[] slots = InventoryCodec.readSlots(input);
+            if (slots.length < 1 || slots.length > MAX_CONTAINER_SLOTS) {
+                throw new IOException("invalid container slot count " + slots.length);
+            }
+            parsed.chests.add(new ParsedChest(position, slots));
+        }
+        int furnaceCount = readCount(input, MAX_CONTAINERS, "furnace");
+        for (int index = 0; index < furnaceCount; index++) {
+            long position = input.readLong();
+            ItemStack[] slots = InventoryCodec.readSlots(input);
+            if (slots.length != 3) {
+                throw new IOException("invalid container slot count " + slots.length);
+            }
+            int burnTime = input.readInt();
+            int burnTimeTotal = input.readInt();
+            int cookTime = input.readInt();
+            if (burnTime < 0 || burnTimeTotal < 0 || cookTime < 0) {
+                throw new IOException("invalid furnace times");
+            }
+            parsed.furnaces.add(new ParsedFurnace(position, slots, burnTime, burnTimeTotal, cookTime));
+        }
+        int tableCount = readCount(input, MAX_CONTAINERS, "crafting table");
+        for (int index = 0; index < tableCount; index++) {
+            long position = input.readLong();
+            ItemStack[] slots = InventoryCodec.readSlots(input);
+            if (slots.length != 9) {
+                throw new IOException("invalid container slot count " + slots.length);
+            }
+            parsed.tables.add(new ParsedTable(position, slots));
+        }
+        if (input.read() != -1) throw new IOException("trailing bytes in container data");
+        return parsed;
+    }
+
+    private static void applyContainers(net.vibmc.world.BlockEntities entities, ParsedContainers parsed) {
+        java.util.Map<Long, net.vibmc.inventory.Inventory> chests = new java.util.HashMap<>(parsed.chests.size());
+        for (ParsedChest chestData : parsed.chests) {
+            net.vibmc.inventory.Inventory chest = new net.vibmc.inventory.Inventory(
+                    "Chest", Math.max(1, chestData.slots.length));
+            chest.load(chestData.slots);
+            chests.put(chestData.position, chest);
+        }
+
+        java.util.Map<Long, net.vibmc.world.Furnace> furnaces = new java.util.HashMap<>(parsed.furnaces.size());
+        for (ParsedFurnace furnaceData : parsed.furnaces) {
+            net.vibmc.world.Furnace furnace = new net.vibmc.world.Furnace();
+            furnace.slots().load(furnaceData.slots);
+            furnace.restoreState(furnaceData.burnTime, furnaceData.burnTimeTotal, furnaceData.cookTime);
+            furnaces.put(furnaceData.position, furnace);
+        }
+
+        java.util.Map<Long, net.vibmc.crafting.CraftingGrid> tables = new java.util.HashMap<>(parsed.tables.size());
+        for (ParsedTable tableData : parsed.tables) {
+            net.vibmc.crafting.CraftingGrid grid = new net.vibmc.crafting.CraftingGrid(3);
+            for (int slot = 0; slot < tableData.slots.length && slot < grid.size(); slot++) {
+                grid.setSlot(slot, tableData.slots[slot]);
+            }
+            tables.put(tableData.position, grid);
+        }
+
+        java.util.Map<Long, net.vibmc.inventory.Inventory> chestBackup = new java.util.HashMap<>(entities.all());
+        java.util.Map<Long, net.vibmc.world.Furnace> furnaceBackup = new java.util.HashMap<>(entities.allFurnaces());
+        java.util.Map<Long, net.vibmc.crafting.CraftingGrid> tableBackup = new java.util.HashMap<>(entities.allCraftingTables());
+        try {
+            replaceAll(entities.all(), chests);
+            replaceAll(entities.allFurnaces(), furnaces);
+            replaceAll(entities.allCraftingTables(), tables);
+        } catch (RuntimeException error) {
+            restoreAll(entities.all(), chestBackup);
+            restoreAll(entities.allFurnaces(), furnaceBackup);
+            restoreAll(entities.allCraftingTables(), tableBackup);
+            throw error;
+        }
+    }
+
+    private static <V> void replaceAll(java.util.Map<Long, V> live, java.util.Map<Long, V> parsed) {
+        live.putAll(parsed);
+        live.keySet().removeIf(key -> !parsed.containsKey(key));
+    }
+
+    private static <V> void restoreAll(java.util.Map<Long, V> live, java.util.Map<Long, V> backup) {
+        live.clear();
+        live.putAll(backup);
+    }
+
+    private void quarantineCorruptContainerFile(Path path, Exception cause) {
+        quarantineCorruptWorldFile(path, cause, "container");
+    }
+
+    private void quarantineCorruptEntityFile(Path path, Exception cause) {
+        quarantineCorruptWorldFile(path, cause, "entity");
+    }
+
+    private void quarantineCorruptWorldFile(Path path, Exception cause, String label) {
+        try {
+            if (!Files.isRegularFile(path)) return;
+            Path quarantineDir = worldDir.resolve("corrupt");
+            Files.createDirectories(quarantineDir);
+            String name = path.getFileName().toString();
+            String timestamp = String.valueOf(System.currentTimeMillis());
+            Path target = quarantineDir.resolve(name + "." + timestamp + ".corrupt");
+            try {
+                Files.move(path, target);
+            } catch (Exception ex) {
+                try {
+                    Files.copy(path, target);
+                    Files.deleteIfExists(path);
+                } catch (Exception ignored) {
+                }
+            }
+            net.vibmc.server.VibMC server = net.vibmc.server.VibMC.getInstance();
+            String message = cause == null ? "unknown error" : cause.getMessage();
+            if (server != null && server.getLogger() != null) {
+                server.getLogger().warn("Quarantined corrupt %s file %s to %s: %s", label, path, target, message);
+            } else {
+                System.err.println("Quarantined corrupt " + label + " file " + path + " to " + target + ": " + message);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static final class ParsedContainers {
+        final List<ParsedChest> chests = new ArrayList<>();
+        final List<ParsedFurnace> furnaces = new ArrayList<>();
+        final List<ParsedTable> tables = new ArrayList<>();
+    }
+
+    private static final class ParsedChest {
+        final long position;
+        final ItemStack[] slots;
+
+        ParsedChest(long position, ItemStack[] slots) {
+            this.position = position;
+            this.slots = slots;
+        }
+    }
+
+    private static final class ParsedFurnace {
+        final long position;
+        final ItemStack[] slots;
+        final int burnTime;
+        final int burnTimeTotal;
+        final int cookTime;
+
+        ParsedFurnace(long position, ItemStack[] slots, int burnTime, int burnTimeTotal, int cookTime) {
+            this.position = position;
+            this.slots = slots;
+            this.burnTime = burnTime;
+            this.burnTimeTotal = burnTimeTotal;
+            this.cookTime = cookTime;
+        }
+    }
+
+    private static final class ParsedTable {
+        final long position;
+        final ItemStack[] slots;
+
+        ParsedTable(long position, ItemStack[] slots) {
+            this.position = position;
+            this.slots = slots;
         }
     }
 
@@ -289,7 +442,12 @@ public class WorldStorage {
         if (entities != null) {
             for (Entity entity : entities) {
                 if (entity != null && entity.isAlive()
-                        && (entity instanceof Mob || entity instanceof ItemEntity)) saved.add(entity);
+                        && (entity instanceof Mob || entity instanceof ItemEntity)) {
+                    saved.add(entity);
+                    if (saved.size() > MAX_ENTITIES) {
+                        throw new IOException("too many entities to save: " + saved.size());
+                    }
+                }
             }
         }
         Path target = worldDir.resolve("entities.dat");
@@ -297,7 +455,7 @@ public class WorldStorage {
             Files.deleteIfExists(target);
             return 0;
         }
-        Path temporary = worldDir.resolve("entities.dat.tmp");
+        Path temporary = Files.createTempFile(worldDir, "entities.dat-", ".tmp");
         try {
             try (DataOutputStream output = new DataOutputStream(new BufferedOutputStream(
                     new GZIPOutputStream(Files.newOutputStream(temporary))))) {
@@ -328,7 +486,8 @@ public class WorldStorage {
                     }
                 }
             }
-            move(temporary, target);
+            beforeMove(temporary, target);
+            moveIntoPlace(temporary, target);
         } finally {
             Files.deleteIfExists(temporary);
         }
@@ -339,6 +498,11 @@ public class WorldStorage {
     public List<Entity> readEntities(World world) throws IOException {
         Path source = worldDir.resolve("entities.dat");
         if (!Files.isRegularFile(source)) return new ArrayList<>();
+        if (Files.size(source) > MAX_ENTITY_FILE_BYTES) {
+            IOException ex = new IOException("entities.dat exceeds size limit");
+            quarantineCorruptEntityFile(source, ex);
+            throw ex;
+        }
         try (DataInputStream input = new DataInputStream(new BufferedInputStream(
                 new GZIPInputStream(Files.newInputStream(source))))) {
             if (input.readInt() != ENTITY_MAGIC) throw new IOException("invalid entity magic");
@@ -383,7 +547,14 @@ public class WorldStorage {
                     throw new IOException("unknown entity kind " + kind);
                 }
             }
+            if (input.read() != -1) throw new IOException("trailing bytes in entity data");
             return restored;
+        } catch (IOException | RuntimeException e) {
+            if (isCorruptionReadFailure(e)) {
+                quarantineCorruptEntityFile(source, e);
+            }
+            if (e instanceof IOException) throw (IOException) e;
+            throw new IOException("failed to read entities.dat", e);
         }
     }
 
@@ -424,6 +595,41 @@ public class WorldStorage {
         return count;
     }
 
+    static boolean isCorruptionReadFailure(Throwable error) {
+        if (error instanceof java.io.EOFException
+                || error instanceof java.util.zip.ZipException
+                || error instanceof java.nio.charset.MalformedInputException
+                || error instanceof java.io.UTFDataFormatException) {
+            return true;
+        }
+        String message = error.getMessage();
+        if (message == null) return false;
+        return message.contains("not a vib-MC level.dat")
+                || message.contains("unsupported level.dat version")
+                || message.contains("unexpected trailing data")
+                || message.contains("bad chunk magic")
+                || message.contains("unsupported chunk version")
+                || message.contains("chunk claims to be")
+                || message.contains("invalid block state id")
+                || message.contains("invalid entity magic")
+                || message.contains("unsupported entity version")
+                || message.contains("unknown mob type")
+                || message.contains("unknown entity kind")
+                || message.contains("invalid creeper fuse")
+                || message.contains("invalid entity ")
+                || message.contains("invalid mob ")
+                || message.contains("invalid item age count")
+                || message.contains("trailing bytes in")
+                || message.contains("unsupported container version")
+                || message.contains("invalid container slot count")
+                || message.contains("invalid furnace times")
+                || message.contains("invalid container count")
+                || message.contains("invalid furnace count")
+                || message.contains("invalid crafting table count")
+                || message.contains("size limit")
+                || message.contains("is too long");
+    }
+
     private void move(Path temporary, Path target) throws IOException {
         try {
             Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
@@ -439,7 +645,8 @@ public class WorldStorage {
     /**
      * Reads a stored chunk's block array, or returns {@code null} if the chunk has
      * never been saved. A corrupt or truncated file is reported as an IOException so
-     * the caller can fall back to generating fresh terrain.
+     * the caller can fall back to generating fresh terrain. Transient I/O failures are
+     * propagated without quarantining the source file.
      */
     public com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState[] readChunk(int chunkX, int chunkZ) throws IOException {
         Path path = chunkPath(chunkX, chunkZ);
@@ -461,7 +668,7 @@ public class WorldStorage {
                 throw ex;
             }
             int version = in.readInt();
-            if (version != FORMAT_VERSION) {
+            if (version != FORMAT_VERSION && version != CHUNK_VERSION_LEGACY_256) {
                 IOException ex = new IOException("unsupported chunk version " + version);
                 quarantineCorruptChunk(path, chunkX, chunkZ, ex);
                 throw ex;
@@ -474,12 +681,23 @@ public class WorldStorage {
                 quarantineCorruptChunk(path, chunkX, chunkZ, ex);
                 throw ex;
             }
-            com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState[] blocks = new com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState[BLOCKS_PER_CHUNK];
-            // Block snapshots use the same latest registry as authoritative states; client
-            // encoding maps those states down per viewer in PacketEventsStateMappings.
+            int storedCount;
+            if (version == CHUNK_VERSION_LEGACY_256) {
+                storedCount = LEGACY_BLOCKS_PER_CHUNK;
+            } else {
+                storedCount = in.readInt();
+                if (storedCount <= 0 || storedCount > MAX_BLOCKS_PER_CHUNK || storedCount % (16 * 16) != 0) {
+                    IOException ex = new IOException("invalid chunk block count " + storedCount);
+                    quarantineCorruptChunk(path, chunkX, chunkZ, ex);
+                    throw ex;
+                }
+            }
+            com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState[] blocks =
+                    new com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState[BLOCKS_PER_CHUNK];
+            java.util.Arrays.fill(blocks, Blocks.state("air"));
             com.github.retrooper.packetevents.protocol.player.ClientVersion storageVersion =
                     net.vibmc.network.packetevents.PacketEventsStateMappings.STATE_VERSION;
-            for (int i = 0; i < BLOCKS_PER_CHUNK; i++) {
+            for (int i = 0; i < storedCount; i++) {
                 int globalId = in.readInt();
                 com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState state =
                         com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState.getByGlobalId(storageVersion, globalId);
@@ -488,32 +706,42 @@ public class WorldStorage {
                     quarantineCorruptChunk(path, chunkX, chunkZ, ex);
                     throw ex;
                 }
-                blocks[i] = state;
+                if (version == CHUNK_VERSION_LEGACY_256) {
+                    // Legacy layout was y=0..255 in 16*16*256. Map into -64..319 at same Y.
+                    int y = i / 256;
+                    int rem = i % 256;
+                    int z = rem / 16;
+                    int x = rem % 16;
+                    int newIndex = ((y - net.vibmc.world.WorldChunk.MIN_Y) * 16 + z) * 16 + x;
+                    blocks[newIndex] = state;
+                } else {
+                    blocks[i] = state;
+                }
             }
             // Reject unexpected trailing data
-            try {
-                if (in.available() > 0) {
-                    int b = in.read();
-                    if (b != -1) {
-                        IOException ex = new IOException("unexpected trailing data in chunk file");
-                        quarantineCorruptChunk(path, chunkX, chunkZ, ex);
-                        throw ex;
-                    }
-                }
-            } catch (IOException e) {
-                if (e.getMessage() != null && e.getMessage().contains("trailing")) throw e;
-            }
+            int trailing = in.read();
+            if (trailing != -1) {
+                IOException ex = new IOException("unexpected trailing data in chunk file");
+                quarantineCorruptChunk(path, chunkX, chunkZ, ex);
+                throw ex;
             }
             return blocks;
-        } catch (IOException e) {
-            if (!(e.getMessage() != null && (e.getMessage().contains("chunk claims") || e.getMessage().contains("bad chunk") || e.getMessage().contains("unsupported chunk") || e.getMessage().contains("invalid block state") || e.getMessage().contains("trailing") || e.getMessage().contains("size limit")))) {
-                quarantineCorruptChunk(path, chunkX, chunkZ, e);
+        } catch (IOException | RuntimeException e) {
+            IOException io = e instanceof IOException ? (IOException) e : new IOException(e);
+            if (isCorruptionReadFailure(e)) {
+                try {
+                    quarantineCorruptChunk(path, chunkX, chunkZ, io);
+                } catch (RuntimeException quarantineError) {
+                    if (io.getCause() == null) io.initCause(quarantineError);
+                    throw new IOException("failed to read chunk " + chunkX + "," + chunkZ, io);
+                }
             }
-            throw e;
+            if (e instanceof IOException) throw (IOException) e;
+            throw new IOException("failed to read chunk " + chunkX + "," + chunkZ, e);
         }
     }
 
-    private void quarantineCorruptChunk(Path path, int chunkX, int chunkZ, IOException cause) {
+    void quarantineCorruptChunk(Path path, int chunkX, int chunkZ, IOException cause) {
         try {
             if (!Files.isRegularFile(path)) {
                 return;
@@ -529,6 +757,18 @@ public class WorldStorage {
                 // If move fails, copy as fallback to preserve the original
                 try {
                     Files.copy(path, target);
+                    try {
+                        Files.deleteIfExists(path);
+                    } catch (Exception deleteEx) {
+                        net.vibmc.server.VibMC server = net.vibmc.server.VibMC.getInstance();
+                        if (server != null && server.getLogger() != null) {
+                            server.getLogger().warn("Failed to delete corrupt chunk %d,%d at %s after quarantine copy: %s",
+                                    chunkX, chunkZ, path, deleteEx.getMessage());
+                        } else {
+                            System.err.println("Failed to delete corrupt chunk " + chunkX + "," + chunkZ + " at " + path
+                                    + " after quarantine copy: " + deleteEx.getMessage());
+                        }
+                    }
                 } catch (Exception ignored) {
                 }
             }
@@ -543,28 +783,35 @@ public class WorldStorage {
     }
 
     public void writeChunk(int chunkX, int chunkZ, com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState[] blocks) throws IOException {
-        if (blocks.length != BLOCKS_PER_CHUNK) {
-            throw new IOException("expected " + BLOCKS_PER_CHUNK + " blocks, got " + blocks.length);
+        if (blocks.length <= 0 || blocks.length > MAX_BLOCKS_PER_CHUNK || blocks.length % (16 * 16) != 0) {
+            throw new IOException("invalid block count " + blocks.length);
         }
         prepare();
         Path dest = chunkPath(chunkX, chunkZ);
-        Path tmp = dest.resolveSibling(dest.getFileName() + ".tmp");
-        try (OutputStream raw = Files.newOutputStream(tmp);
-             DataOutputStream out = new DataOutputStream(
-                     new BufferedOutputStream(new GZIPOutputStream(raw)))) {
-            out.writeInt(CHUNK_MAGIC);
-            out.writeInt(FORMAT_VERSION);
-            out.writeInt(chunkX);
-            out.writeInt(chunkZ);
-            for (int i = 0; i < BLOCKS_PER_CHUNK; i++) {
-                if (blocks[i] == null) {
-                    throw new IOException("null block state at index " + i);
+        Path tmp = Files.createTempFile(dest.getParent(), dest.getFileName().toString() + "-", ".tmp");
+        try {
+            try (OutputStream raw = Files.newOutputStream(tmp);
+                 DataOutputStream out = new DataOutputStream(
+                         new BufferedOutputStream(new GZIPOutputStream(raw)))) {
+                out.writeInt(CHUNK_MAGIC);
+                out.writeInt(FORMAT_VERSION);
+                out.writeInt(chunkX);
+                out.writeInt(chunkZ);
+                out.writeInt(blocks.length);
+                for (int i = 0; i < blocks.length; i++) {
+                    if (blocks[i] == null) {
+                        throw new IOException("null block state at index " + i);
+                    }
+                    out.writeInt(blocks[i].getGlobalId());
                 }
-                out.writeInt(blocks[i].getGlobalId());
             }
+            beforeMove(tmp, dest);
+            moveIntoPlace(tmp, dest);
+        } finally {
+            Files.deleteIfExists(tmp);
         }
-        moveIntoPlace(tmp, dest);
     }
+
 
     private static String readBoundedString(DataInputStream input, int maximumBytes, String label) throws IOException {
         int length = input.readUnsignedShort();
@@ -583,6 +830,10 @@ public class WorldStorage {
 
     private Path chunkPath(int chunkX, int chunkZ) {
         return regionDir.resolve("r." + chunkX + "." + chunkZ + ".chunk");
+    }
+
+    /** Test hook invoked after temp file is fully written, before atomic move. */
+    void beforeMove(Path temporary, Path target) throws IOException {
     }
 
     private static void moveIntoPlace(Path tmp, Path dest) throws IOException {

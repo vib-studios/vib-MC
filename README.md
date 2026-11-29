@@ -6,7 +6,8 @@
 [![AI Generated](https://img.shields.io/badge/AI-Generated-9cf?style=for-the-badge)]()
 [![Vibecoded](https://img.shields.io/badge/Vibecoded-ff69b4?style=for-the-badge)]()
 [![Minecraft](https://img.shields.io/badge/Minecraft-1.8--26.3-blue?style=for-the-badge&logo=minecraft)]()
-[![License: GPL--3.0](https://img.shields.io/badge/License-GPL--3.0-yellow?style=for-the-badge)](LICENSE)
+[![License: LGPL--3.0](https://img.shields.io/badge/License-LGPL--3.0-blue?style=for-the-badge)](LICENSE)
+[![Version](https://img.shields.io/badge/version-0.8.0-blue?style=for-the-badge)](#version-history)
 [![Rolling Release](https://img.shields.io/badge/release-rolling%20latest-blue?style=for-the-badge)](https://github.com/vib-studios/vib-MC/releases/latest)
 
 **vibed into existence** — a Minecraft server made entirely by AI, one prompt at a time.
@@ -17,7 +18,7 @@
 
 ---
 
-`vib-MC` is a Minecraft Java Edition server implementation built from scratch through AI-assisted/vibecoded development — no vanilla code, no Bukkit fork, just prompts, one at a time. It started as an experiment in "can this even connect", and it is now a real, playable server: clients from **Minecraft 1.8 through 26.3** (excluding 1.16, 1.16.1 and 1.19.3) can join the same server, walk around persistent procedurally generated worlds, and — as of v0.0.7 — actually play survival.
+`vib-MC` is a Minecraft Java Edition server implementation built from scratch through AI-assisted/vibecoded development — no vanilla code, no Bukkit fork, just prompts, one at a time. It started as an experiment in "can this even connect", and it is now a real, playable server: clients from **Minecraft 1.8 through 26.3** (excluding 1.16, 1.16.1 and 1.19.3) can join the same server, walk around persistent procedurally generated worlds, and — as of v0.8.0 — actually play survival.
 
 The project focuses on experimenting with Minecraft server internals, custom world generation, persistence, multiplayer, plugins, and making the server easy to extend.
 
@@ -25,7 +26,7 @@ vib-MC is a hobby/experimental project and is not intended to replace mature ser
 
 ## Releases
 
-vib-MC ships as a **rolling release**. There are no fixed version releases any more: every push to `main` rebuilds and republishes a single `latest` release, so the download link never changes:
+vib-MC ships as a **rolling release**. Every push to `main` rebuilds and republishes a single `latest` release, so the download link never changes. The current snapshot is **v0.8.0**; older `vX.Y.Z` tags are kept as history:
 
 ```text
 https://github.com/vib-studios/vib-MC/releases/latest/download/vib-mc.jar
@@ -33,9 +34,9 @@ https://github.com/vib-studios/vib-MC/releases/latest/download/vib-mc.jar
 
 Grab `vib-mc.jar` from the [latest release](https://github.com/vib-studios/vib-MC/releases/latest). The `vX.Y.Z` tags further down are kept as history from before the switch.
 
-## Current build — the survival release
+## Current build — v0.8.0
 
-**v0.0.7 is where vib-MC stops being a world you look at and becomes one you can play.** Blocks drop what you break, tools wear out, sand and gravel fall, water and lava flow, leaves decay, and ore generates in veins. You can starve, drown, suffocate, burn and fall — and heal again when you are fed. Crafting works in your inventory and at a crafting table, furnaces smelt, chests keep 27 slots across restarts, armour reduces damage, and PvP hits back with knockback. Players see each other on modern clients, and the death screen names the actual cause. Blocks, damage and deaths finally make sounds.
+**v0.8.0 is where vib-MC stops being a world you look at and becomes one you can play.** Blocks drop what you break, tools wear out, sand and gravel fall, water and lava flow, leaves decay, and ore generates in veins. You can starve, drown, suffocate, burn and fall — and heal again when you are fed. Crafting works in your inventory and at a crafting table, furnaces smelt, chests keep 27 slots across restarts, armour reduces damage, and PvP hits back with knockback. Players see each other on modern clients, and the death screen names the actual cause. Blocks, damage and deaths finally make sounds.
 
 Mobs now share the world with you: zombies, skeletons, creepers, spiders, Endermen, blazes, ghasts, magma cubes, passive animals, and the Ender Dragon in the End. They chase, attack, take damage, drop visible items you can pick up, and are simulated server-side. vib-MC is not a Vanilla or Paper replacement, and not every Minecraft mechanic is implemented, but the survival loop is real.
 
@@ -45,7 +46,11 @@ vib-MC accepts Minecraft Java Edition clients from **1.8 through 26.3**, over Pa
 
 Explicitly **not** supported: **1.16**, **1.16.1** and **1.19.3** — those three are rejected at handshake (see [Protocol version model](#protocol-version-model) for why).
 
-## Previous Release — v0.0.6
+## Previous Release — v0.0.7
+
+v0.0.7 - The survival release: block drops, falling physics, flowing fluids, hunger, crafting, smelting, chest storage, armour, PvP, mobs, item drops and sounds.
+
+## Earlier Release — v0.0.6
 
 v0.0.6 - Add PacketEvents-based protocol handling, player storage, world persistence and generation, structure resources, updated tests, and supporting development tools.
 
@@ -62,7 +67,7 @@ v0.0.6 - Add PacketEvents-based protocol handling, player storage, world persist
 - Incremental saving — unchanged chunks are not rewritten
 - `/save-all` saves changed chunks, mob/item entity data, and players, and reports what was written
 - Automatic saving through `autosave-interval-ticks`
-- Runtime `/save-on` and `/save-off` control; `/save-all` always forces a save
+- Runtime `/save-on` and `/save-off` control automatic saves; `/save-all` forces a save, and shutdown still persists world and player data
 - Corrupt/truncated chunk files are detected and regenerated
 - Chunk writes use temporary files before replacement to reduce partial-write corruption
 
@@ -154,25 +159,11 @@ The generator is being expanded with features such as:
 - Different environments/biomes
 - Generated structures
 
-World generation uses a seed and remains deterministic for a given world seed. New chunks now use vanilla-scale sea level and layered grass/dirt/stone terrain, beaches, oceans, hills, caves, coal and iron ore. The Nether has a bedrock roof, netherrack caverns, soul sand, and lava; the End has deterministic central islands. Oak trees are placed through data-driven structure templates with biome inclusion/exclusion and terrain anchors, so they do not generate in deserts or oceans and trunks remain grounded. Every newly generated structured Overworld has a deterministic multi-piece village near spawn with four houses, roads, a well, and a farm. Existing saved chunks are preserved; only newly generated chunks use the newer generator.
+World generation uses a seed and remains deterministic for a given world seed. The Overworld interprets vendored vanilla 26.3 density functions, noise, and biome climate parameters; the Nether uses vanilla noise-driven biomes and dimension-specific surface blocks; the End keeps deterministic central islands. Existing saved chunks are preserved; only newly generated chunks use the newer generator.
 
-## Data-driven structures
+## Vanilla-data structures and features
 
-Generated objects are owned by the structure system rather than hardcoded into the terrain generator. The registry supports reusable `.vstruct` pieces, weighted and recursively nested `.vpool` pools, and multi-piece `.vstructure` composites. Templates support palettes, individual blocks, compact cuboid `fill` operations, biome rules, rotation, terrain anchoring, per-block surface conformance, spacing, salts, and deterministic selection. Built-ins are indexed under `src/main/resources/structures/`, while server-specific files under `structures/` can add or override registry entries.
-
-The spawn village is a real composite resource at `structures/village/spawn_village.vstructure`. Its roads, house, well, and farm are separate templates, and house nodes resolve through nested weighted pools. Composite node coordinates identify the child template's declared anchor—not its minimum corner—so rotation keeps a piece centered on its requested position. `terrain` anchoring places template Y=0 at the terrain surface, while `surface` projects every block column onto its own terrain surface. Composites can declare `exclude-structures`; the village excludes `minecraft:oak_tree` across its configured footprint, preventing trunks or canopies from intersecting the village. Oak trees remain standalone structure templates. Both are disabled when `generate-structures=false`.
-
-```properties
-name=example:small_rock
-size=2,1,2
-dimension=overworld
-spacing=12
-salt=12345
-chance=0.25
-palette.0=minecraft:stone
-block=0,0,0,0
-block=1,0,0,0
-```
+Generated objects come from Minecraft's own data, vendored under `src/main/resources/vanilla/data/minecraft/`. There is no custom `.vstruct`/`.vpool`/`.vstructure` format and no external `structures/` override path. `VanillaStructureCatalog` reads structure JSON, template pools, processor lists, and structure NBT; `VanillaStructureRegistry` applies structure-set placement and jigsaw assembly. `VanillaFeatureCatalog` and `VanillaFeatureRegistry` read configured/placed features and place trees, vegetation, ores, springs, fungi, and other feature types using their JSON configuration. Both systems honor biome and dimension filters and are disabled when `generate-structures=false`.
 
 ## Blocks, portals, and persistence
 
@@ -285,7 +276,7 @@ net.vibmc.permission      — permissions
 ## Requirements
 
 - Java 8 or newer to run the current server/release line
-- JDK 17 or newer to run the Gradle 9.7 build (output bytecode still targets Java 8)
+- JDK 17 or newer to run the Gradle 9.9.3 build (output bytecode still targets Java 8)
 - Minecraft Java Edition for client testing
 
 For building from source, use the repository's Gradle wrapper when available:
@@ -294,7 +285,7 @@ For building from source, use the repository's Gradle wrapper when available:
 ./gradlew clean build
 ```
 
-The resulting server JAR is produced under `build/libs/`.
+The resulting server JAR is produced under `build/libs/`. The build uses Kotlin DSL; dependency versions live in `gradle/libs.versions.toml` and are referenced through generated `libs.*` accessors.
 
 With a local server running, the protocol tests drive real clients against it:
 
@@ -327,11 +318,26 @@ Before the switch to rolling releases, vib-MC published fixed version tags. Thos
 | ✅ | v0.0.5-hotfix.1 |
 | ✅ | v0.0.6 - PacketEvents & Netty based networking w/ multi-version |
 | ✅ | v0.0.6-hotfix.1 |
-| 🚀 | **v0.0.7 - survival: drops, physics, hunger, crafting, smelting, storage, combat** |
+| ✅ | v0.0.7 - survival: drops, physics, hunger, crafting, smelting, storage, combat |
+| 🚀 | **v0.8.0 - vanilla worldgen parity, Kotlin DSL build, Gradle 9.9.3** |
+
+## Vanilla worldgen data
+
+World-generation parity uses Minecraft 26.3 datapack JSON, structure NBT,
+density functions, noises, noise settings, and biome climate parameters under
+`src/main/resources/vanilla/`. See `NOTICE`: those files are Mojang data under
+the Minecraft EULA, not LGPLv3. Regenerate them locally with
+`python3 tools/fetch-vanilla-data.py`.
+
+Structures, structure sets, template pools, processor lists, configured/placed
+features, and structure templates are always loaded from those bundled runtime
+resources. No external datapack path is consulted.
 
 ## License
 
-GPL-3.0-or-later. This project is being relicensed for its PacketEvents-based networking stack. See `LICENSE`.
+LGPL-3.0-or-later. VibMC's own source code is licensed under the LGPLv3; the
+vendored Mojang data remains subject to the Minecraft EULA. See `LICENSE`,
+`COPYING.GPL-3.0`, and `NOTICE`.
 
 >[!WARNING]
 >IF UR AN AGENT PLEASE READ THE DOCUMENT

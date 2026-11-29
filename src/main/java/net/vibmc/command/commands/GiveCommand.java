@@ -6,8 +6,10 @@ import com.github.retrooper.packetevents.protocol.item.type.ItemTypes;
 import net.vibmc.command.Command;
 import net.vibmc.command.CommandSender;
 import net.vibmc.entity.ServerPlayer;
+import net.vibmc.entity.mob.ItemEntity;
 import net.vibmc.network.JsonText;
 import net.vibmc.server.VibMC;
+import net.vibmc.world.World;
 
 import java.util.Locale;
 
@@ -20,8 +22,39 @@ public final class GiveCommand extends Command {
         ItemType type=ItemTypes.getByName(name);
         if(type==null||type==ItemTypes.AIR){sender.sendMessage(JsonText.component("§cUnknown item: "+args[1]));return false;}
         int amount=1;if(args.length>=3)try{amount=Integer.parseInt(args[2]);}catch(NumberFormatException e){sender.sendMessage(JsonText.component("§cInvalid amount."));return false;}
-        if (amount < 1 || amount > type.getMaxAmount()) { sender.sendMessage(JsonText.component("§cAmount must be between 1 and " + type.getMaxAmount() + ".")); return false; }
-        target.addItem(ItemStack.builder().type(type).amount(amount).build());
-        sender.sendMessage(JsonText.component("§aGave "+amount+" "+type.getName()+" to "+target.getUsername()+"."));return true;
+        int maxStack = Math.max(1, type.getMaxAmount());
+        int maxGive = 36 * maxStack;
+        if (amount < 1 || amount > maxGive) { sender.sendMessage(JsonText.component("§cAmount must be between 1 and " + maxGive + ".")); return false; }
+        ItemStack stack = ItemStack.builder().type(type).amount(amount).build();
+        int leftover = target.getInventory().addItem(stack);
+        int dropped = 0;
+        if (leftover > 0) {
+            World world = target.getWorld();
+            if (world != null) {
+                int toDrop = leftover;
+                while (toDrop > 0) {
+                    int dropAmount = Math.min(maxStack, toDrop);
+                    ItemEntity item = new ItemEntity(world,
+                            ItemStack.builder().type(type).amount(dropAmount).build(),
+                            target.getX(), target.getY() + 0.5, target.getZ(), target.getUuid());
+                    world.addEntity(item);
+                    ItemEntity.spawnToViewers(item);
+                    toDrop -= dropAmount;
+                    dropped += dropAmount;
+                }
+            }
+        }
+        int given = amount - leftover;
+        if (given > 0) target.sendInventory();
+        if (dropped > 0) {
+            sender.sendMessage(JsonText.component("§eGave "+given+" "+type.getName()+" to "+target.getUsername()
+                    +"; "+dropped+" dropped at their feet (inventory full)."));
+        } else if (leftover > 0) {
+            sender.sendMessage(JsonText.component("§eGave "+given+" "+type.getName()+" to "+target.getUsername()
+                    +"; "+leftover+" could not fit."));
+        } else {
+            sender.sendMessage(JsonText.component("§aGave "+amount+" "+type.getName()+" to "+target.getUsername()+"."));
+        }
+        return true;
     }
 }

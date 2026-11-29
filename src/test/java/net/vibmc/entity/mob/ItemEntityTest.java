@@ -88,7 +88,7 @@ class ItemEntityTest {
         EmbeddedChannel channel = new EmbeddedChannel();
         RecordingUser user = new RecordingUser(channel, ClientVersion.V_26_3);
         World world = new World(42L, "item-pickup-test");
-        world.setBlockAt(8, 69, 8, Blocks.STONE);
+        world.setBlockAt(8, 69, 8, Blocks.state("stone"));
         ServerPlayer player = new ServerPlayer(world, user, "Tester", UUID.randomUUID());
         player.setPosition(8.5, 70, 8.5);
         world.addEntity(player);
@@ -100,6 +100,50 @@ class ItemEntityTest {
 
         assertFalse(world.getEntities().contains(item), "picked-up item stayed in the world");
         assertTrue(player.getInventory().hasItem(ItemTypes.BONE, 3), "item was not added to inventory");
+        channel.finishAndReleaseAll();
+    }
+
+    @Test
+    void firstViewerAfterUntrackedMovementGetsFreshBaseline() {
+        EmbeddedChannel channel = new EmbeddedChannel();
+        RecordingUser user = new RecordingUser(channel, ClientVersion.V_26_3);
+        World world = new World(42L, "item-baseline-test");
+        for (int x = -2; x <= 30; x++) {
+            for (int z = -2; z <= 2; z++) {
+                world.setBlockAt(x, 69, z, Blocks.state("stone"));
+            }
+        }
+        ServerPlayer player = new ServerPlayer(world, user, "Tester", UUID.randomUUID());
+        player.setPosition(100.5, 70, 100.5);
+        world.addEntity(player);
+        ItemEntity item = new ItemEntity(world,
+                ItemStack.builder().type(ItemTypes.BONE).amount(1).build(), 0.5, 70.5, 0.5, null);
+        item.setOnGround(true);
+        item.setVelocity(0, 0, 0);
+        world.addEntity(item);
+
+        item.tick();
+        user.sent.clear();
+
+        item.setPosition(20.5, 70.5, 0.5);
+        item.tick();
+        assertFalse(has(user.sent, WrapperPlayServerSpawnEntity.class),
+                "distant movement should not spawn the item");
+
+        player.setPosition(20.5, 70, 0.5);
+        user.sent.clear();
+        item.tick();
+        assertTrue(has(user.sent, WrapperPlayServerSpawnEntity.class),
+                "entering view should spawn the item");
+
+        user.sent.clear();
+        item.setPosition(20.6, 70.5, 0.5);
+        item.tick();
+        com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityRelativeMove move =
+                find(user.sent, com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityRelativeMove.class);
+        assertTrue(Math.abs(move.getDeltaX()) < 1.0, "stale X delta sent to new viewer: " + move.getDeltaX());
+        assertTrue(Math.abs(move.getDeltaY()) < 1.0, "stale Y delta sent to new viewer: " + move.getDeltaY());
+        assertTrue(Math.abs(move.getDeltaZ()) < 1.0, "stale Z delta sent to new viewer: " + move.getDeltaZ());
         channel.finishAndReleaseAll();
     }
 

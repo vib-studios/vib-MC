@@ -29,7 +29,7 @@ public final class SpawnMobCommand extends Command {
         MobType type = MobType.byName(args[0]);
         if (type == null) {
             List<String> names = new ArrayList<>();
-            for (MobType candidate : MobType.values()) names.add(candidate.name().toLowerCase());
+            for (MobType candidate : MobType.values()) names.add(candidate.name().toLowerCase(java.util.Locale.ROOT));
             sender.sendMessage(JsonText.component("§cUnknown mob. Use: " + String.join(", ", names)));
             return false;
         }

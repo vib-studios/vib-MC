@@ -1,7 +1,9 @@
 package net.vibmc.world;
+import com.github.retrooper.packetevents.protocol.world.states.defaulttags.BlockTags;
 
 import net.vibmc.entity.ServerPlayer;
 import net.vibmc.entity.mob.EnderPearlEntity;
+import net.vibmc.entity.mob.PrimedTntEntity;
 import com.github.retrooper.packetevents.protocol.item.ItemStack;
 import com.github.retrooper.packetevents.protocol.item.type.ItemType;
 import com.github.retrooper.packetevents.protocol.item.type.ItemTypes;
@@ -108,7 +110,24 @@ public final class BlockInteractionService {
             return;
         }
         consumeHeldItem(player, hand);
-        player.getInventory().addItem(replacement);
+        int leftover = player.getInventory().addItem(replacement);
+        if (leftover > 0) {
+            World world = player.getWorld();
+            if (world != null) {
+                int maxStack = Math.max(1, replacement.getType().getMaxAmount());
+                int toDrop = leftover;
+                while (toDrop > 0) {
+                    int dropAmount = Math.min(maxStack, toDrop);
+                    ItemStack drop = replacement.copy();
+                    drop.setAmount(dropAmount);
+                    net.vibmc.entity.mob.ItemEntity item = new net.vibmc.entity.mob.ItemEntity(
+                            world, drop, player.getX(), player.getY() + 0.5, player.getZ(), player.getUuid());
+                    world.addEntity(item);
+                    net.vibmc.entity.mob.ItemEntity.spawnToViewers(item);
+                    toDrop -= dropAmount;
+                }
+            }
+        }
     }
 
     private static void setHeldItem(ServerPlayer player, InteractionHand hand, ItemStack item) {
@@ -123,12 +142,22 @@ public final class BlockInteractionService {
      * centre, with slack over the vanilla reach so lag at the edge is not rejected.
      */
     static boolean withinReach(ServerPlayer player, int x, int y, int z) {
-        if (y < 0 || y >= 256) return false;
+        if (player == null || player.getWorld() == null) return false;
+        if (y < player.getWorld().getMinY() || y >= player.getWorld().getMaxY()) return false;
         double limit = player.getGameModeEnum() == GameMode.CREATIVE ? 7.0 : 6.0;
         double dx = x + 0.5 - player.getX();
         double dy = y + 0.5 - (player.getY() + 1.62);
         double dz = z + 0.5 - player.getZ();
         return dx * dx + dy * dy + dz * dz <= limit * limit;
+    }
+
+    /**
+     * Only a tangible replaceable block (grass, snow, fire, ...) is overwritten by placing
+     * into the clicked position. Air and fluids are not clickable targets: a client that
+     * reports either is aiming through them at a face, so the block goes next to the click.
+     */
+    private static boolean isReplaceableTarget(WrappedBlockState state) {
+        return Blocks.inTag(state, BlockTags.REPLACEABLE) && !Blocks.inTag(state, BlockTags.AIR) && !(state != null && state.isFluid());
     }
 
     /** Spectators and adventure players cannot change blocks, as in vanilla. */
@@ -142,9 +171,9 @@ public final class BlockInteractionService {
         World world = player.getWorld();
         WrappedBlockState existing = world.getBlockAt(x, y, z);
         boolean complete = status == 2 || (status == 0
-                && (player.getGameModeEnum() == GameMode.CREATIVE || Blocks.isFire(existing)));
+                && (player.getGameModeEnum() == GameMode.CREATIVE || Blocks.inTag(existing, BlockTags.FIRE)));
         if (!complete) return;
-        if (Blocks.isAir(existing) || Blocks.isBedrock(existing)) return;
+        if (Blocks.inTag(existing, BlockTags.AIR) || Blocks.isNamed(existing, "bedrock")) return;
         // A door is one logical block split across two coordinates. Break both halves even
         // when the client reports only the half it targeted, but keep the single block drop.
         WrappedBlockState partner = null;
@@ -155,9 +184,9 @@ public final class BlockInteractionService {
             if (isDoor(other) && other.getType() == existing.getType()
                     && half(other) != half(existing)) partner = other;
         }
-        if (!world.setBlockAndUpdate(x, y, z, Blocks.AIR)) return;
+        if (!world.setBlockAndUpdate(x, y, z, Blocks.state("air"))) return;
         Effects.blockBreak(world, x, y, z, existing);
-        if (partner != null && world.setBlockAndUpdate(x, partnerY, z, Blocks.AIR)) {
+        if (partner != null && world.setBlockAndUpdate(x, partnerY, z, Blocks.state("air"))) {
             Effects.blockBreak(world, x, partnerY, z, partner);
         }
         // Anyone still looking into this container would otherwise keep a live handle to its
@@ -168,7 +197,22 @@ public final class BlockInteractionService {
         net.vibmc.inventory.Inventory container = world.blockEntities().remove(x, y, z);
         if (container != null) {
             for (ItemStack stored : container.getSlots()) {
-                if (!stored.isEmpty()) player.getInventory().addItem(stored);
+                if (stored.isEmpty()) continue;
+                int leftover = player.getInventory().addItem(stored);
+                if (leftover > 0) {
+                    int maxStack = Math.max(1, stored.getType().getMaxAmount());
+                    int toDrop = leftover;
+                    while (toDrop > 0) {
+                        int dropAmount = Math.min(maxStack, toDrop);
+                        ItemStack drop = stored.copy();
+                        drop.setAmount(dropAmount);
+                        net.vibmc.entity.mob.ItemEntity item = new net.vibmc.entity.mob.ItemEntity(
+                                world, drop, x + 0.5, y + 0.5, z + 0.5, player.getUuid());
+                        world.addEntity(item);
+                        net.vibmc.entity.mob.ItemEntity.spawnToViewers(item);
+                        toDrop -= dropAmount;
+                    }
+                }
             }
             container.clear();
         }
@@ -194,6 +238,24 @@ public final class BlockInteractionService {
             return;
         }
         player.getInventory().setSlot(player.getHeldItemSlot(), held);
+    }
+
+    /**
+     * Drops container contents at a block position as item entities. Used when no player should
+     * receive the contents directly, such as explosions or block updates.
+     */
+    public static void dropContainerContents(World world, int x, int y, int z) {
+        closeViewers(world, x, y, z);
+        net.vibmc.inventory.Inventory container = world.blockEntities().remove(x, y, z);
+        if (container == null) return;
+        for (ItemStack stored : container.getSlots()) {
+            if (stored.isEmpty()) continue;
+            net.vibmc.entity.mob.ItemEntity item = new net.vibmc.entity.mob.ItemEntity(
+                    world, stored.copy(), x + 0.5, y + 0.5, z + 0.5, null);
+            world.addEntity(item);
+            net.vibmc.entity.mob.ItemEntity.spawnToViewers(item);
+        }
+        container.clear();
     }
 
     /** Closes the window of every player who has the container at this position open. */
@@ -226,7 +288,7 @@ public final class BlockInteractionService {
             return;
         }
         if (!airClick && !withinReach(player, clickedX, clickedY, clickedZ)) return;
-        if (!airClick && openContainer(player, world, clickedX, clickedY, clickedZ)) return;
+        if (!airClick && openContainer(player, world, clickedX, clickedY, clickedZ, hand)) return;
         if (!airClick && interactWithBlock(player, world, clickedX, clickedY, clickedZ, hand)) return;
         if (held.isEmpty()) return;
         if (airClick) { useItem(player, hand); return; }
@@ -240,41 +302,52 @@ public final class BlockInteractionService {
         if (face >= 0 && face < FACE_OFFSETS.length && useBucket(player, world, hand,
                 clickedX, clickedY, clickedZ, face)) return;
         if (held.getType() == ItemTypes.ENDER_EYE) {
-            List<int[]> activated = PortalDetector.insertEyeAndActivate(world, clickedX, clickedY, clickedZ);
-            broadcast(world, clickedX, clickedY, clickedZ, world.getBlockAt(clickedX, clickedY, clickedZ));
-            for (int[] position : activated) broadcast(world, position[0], position[1], position[2], Blocks.END_PORTAL);
-            if (player.getGameModeEnum() != GameMode.CREATIVE) { consumeHeldItem(player, hand); player.sendInventory(); }
-            return;
+            WrappedBlockState clicked = world.getBlockAt(clickedX, clickedY, clickedZ);
+            if (Blocks.isNamed(clicked, "end_portal_frame")
+                    && clicked.hasProperty(StateValue.EYE) && !clicked.isEye()) {
+                List<int[]> activated = PortalDetector.insertEyeAndActivate(world, clickedX, clickedY, clickedZ);
+                broadcast(world, clickedX, clickedY, clickedZ, world.getBlockAt(clickedX, clickedY, clickedZ));
+                for (int[] position : activated) broadcast(world, position[0], position[1], position[2], Blocks.state("end_portal"));
+                if (player.getGameModeEnum() != GameMode.CREATIVE) { consumeHeldItem(player, hand); player.sendInventory(); }
+                return;
+            }
         }
         if (held.getType() == ItemTypes.FLINT_AND_STEEL) {
             lightFire(player, world, hand, clickedX, clickedY, clickedZ, face);
             return;
         }
         if (face < 0 || face >= FACE_OFFSETS.length) { useItem(player, hand); return; }
-        WrappedBlockState bucket = bucketFluid(held);
-        if (bucket != null) {
-            placeBucket(player, world, bucket, clickedX, clickedY, clickedZ, face);
-            return;
-        }
         WrappedBlockState block = blockFor(held);
-        if (Blocks.isAir(block)) return;
+        if (Blocks.inTag(block, BlockTags.AIR)) return;
         block = orientForPlacement(block, player, face);
-        int[] offset = FACE_OFFSETS[face];
-        int x = clickedX + offset[0];
-        int y = clickedY + offset[1];
-        int z = clickedZ + offset[2];
-        if (y < 0 || y >= 256) return;
+        WrappedBlockState clickedBlock = world.getBlockAt(clickedX, clickedY, clickedZ);
+        int x, y, z;
+        if (isReplaceableTarget(clickedBlock)) {
+            x = clickedX;
+            y = clickedY;
+            z = clickedZ;
+        } else {
+            int[] offset = FACE_OFFSETS[face];
+            x = clickedX + offset[0];
+            y = clickedY + offset[1];
+            z = clickedZ + offset[2];
+        }
+        if (y < world.getMinY() || y >= world.getMaxY()) return;
         int playerX=(int)Math.floor(player.getX()),playerZ=(int)Math.floor(player.getZ());
         int feetY=(int)Math.floor(player.getY());
         if(x==playerX&&z==playerZ&&(y==feetY||y==feetY+1))return;
         WrappedBlockState replaced = world.getBlockAt(x, y, z);
-        if (!Blocks.isReplaceable(replaced)) return;
+        if (!Blocks.inTag(replaced, BlockTags.REPLACEABLE)) return;
         if (isDoor(block)) {
+            if (x == playerX && z == playerZ && (y + 1 == feetY || y + 1 == feetY + 1)) return;
             placeDoor(player, world, hand, x, y, z, block);
             return;
         }
         if (isFenceGate(block)) setFenceGateInWall(world, x, y, z, block);
         if (world.setBlockAndUpdate(x, y, z, block)) {
+            if (!Blocks.inTag(replaced, BlockTags.AIR) && !(replaced != null && replaced.isFluid()) && !Blocks.inTag(replaced, BlockTags.FIRE)) {
+                BlockDrops.spawnDrop(world, x, y, z, replaced, null, player.getUuid());
+            }
             Effects.blockPlace(world, x, y, z, block);
             if (player.getGameModeEnum() != GameMode.CREATIVE) {
                 consumeHeldItem(player, hand);
@@ -283,40 +356,16 @@ public final class BlockInteractionService {
         }
     }
 
-    /**
-     * Buckets are not block items, so PacketEvents reports no placed type for them. Map the
-     * two fluid buckets to the source block they create.
-     */
-    private static WrappedBlockState bucketFluid(ItemStack held) {
-        if (held.getType() == ItemTypes.WATER_BUCKET) return Blocks.WATER;
-        if (held.getType() == ItemTypes.LAVA_BUCKET) return Blocks.LAVA;
-        return null;
-    }
 
-    private static void placeBucket(ServerPlayer player, World world, WrappedBlockState fluid,
-                                    int clickedX, int clickedY, int clickedZ, int face) {
-        int[] offset = FACE_OFFSETS[face];
-        int x = clickedX + offset[0];
-        int y = clickedY + offset[1];
-        int z = clickedZ + offset[2];
-        if (y < 0 || y >= 256) return;
-        WrappedBlockState replaced = world.getBlockAt(x, y, z);
-        if (!Blocks.isReplaceable(replaced) || Blocks.isFluid(replaced)) return;
-        if (!world.setBlockAndUpdate(x, y, z, fluid)) return;
-        Effects.blockPlace(world, x, y, z, fluid);
-        if (player.getGameModeEnum() == GameMode.CREATIVE) return;
-        player.getInventory().setSlot(player.getHeldItemSlot(),
-                ItemStack.builder().type(ItemTypes.BUCKET).amount(1).build());
-        player.sendInventory();
-    }
 
     /** Right-clicking a chest, crafting table, or furnace opens its window. */
-    private static boolean openContainer(ServerPlayer player, World world, int x, int y, int z) {
+    private static boolean openContainer(ServerPlayer player, World world, int x, int y, int z,
+                                         InteractionHand hand) {
         if (player.getGameModeEnum() == GameMode.SPECTATOR) return false;
         WrappedBlockState clicked = world.getBlockAt(x, y, z);
-        if (player.isSneaking() && !player.getInventory().getSlot(player.getHeldItemSlot()).isEmpty()) return false;
+        if (player.isSneaking() && !heldItem(player, hand).isEmpty()) return false;
         net.vibmc.inventory.WindowSession session;
-        if (Blocks.isType(clicked, StateTypes.CHEST)) {
+        if (Blocks.isNamed(clicked, "chest")) {
             net.vibmc.inventory.Inventory contents = world.blockEntities()
                     .container(x, y, z, "Chest", net.vibmc.world.BlockEntities.CHEST_SIZE);
             session = new net.vibmc.inventory.WindowSession(player.nextWindowId(),
@@ -325,12 +374,12 @@ public final class BlockInteractionService {
             Effects.sound(world, x + 0.5, y + 0.5, z + 0.5,
                     com.github.retrooper.packetevents.protocol.sound.Sounds.BLOCK_CHEST_OPEN,
                     SoundCategory.BLOCK, 0.5f, 1.0f);
-        } else if (Blocks.isType(clicked, StateTypes.FURNACE)) {
+        } else if (Blocks.isNamed(clicked, "furnace")) {
             session = new net.vibmc.inventory.WindowSession(player.nextWindowId(),
                     net.vibmc.inventory.WindowSession.Type.FURNACE,
                     world.blockEntities().furnace(x, y, z).slots(), null,
                     net.vibmc.world.BlockEntities.pack(x, y, z));
-        } else if (Blocks.isType(clicked, StateTypes.CRAFTING_TABLE)) {
+        } else if (Blocks.isNamed(clicked, "crafting_table")) {
             session = new net.vibmc.inventory.WindowSession(player.nextWindowId(),
                     net.vibmc.inventory.WindowSession.Type.CRAFTING_TABLE, null,
                     world.blockEntities().craftingTable(x, y, z),
@@ -342,12 +391,14 @@ public final class BlockInteractionService {
         return true;
     }
 
-    /** Doors and fence gates are interactive blocks, not items to be placed over. */
+    /** Doors, trapdoors, and fence gates are interactive blocks, not items to be placed over. */
     private static boolean interactWithBlock(ServerPlayer player, World world, int x, int y, int z,
                                              InteractionHand hand) {
+        if (!canModifyBlocks(player)) return false;
         if (player.isSneaking() && !heldItem(player, hand).isEmpty()) return false;
         WrappedBlockState clicked = world.getBlockAt(x, y, z);
         if (isDoor(clicked)) {
+            if (Blocks.isNamed(clicked, "iron_door")) return false;
             int lowerY = half(clicked) == Half.UPPER ? y - 1 : y;
             WrappedBlockState lower = world.getBlockAt(x, lowerY, z);
             WrappedBlockState upper = world.getBlockAt(x, lowerY + 1, z);
@@ -357,6 +408,15 @@ public final class BlockInteractionService {
             world.setBlockAndUpdate(x, lowerY + 1, z, withOpen(upper, open));
             Effects.sound(world, x + 0.5, y + 0.5, z + 0.5,
                     open ? Sounds.BLOCK_WOODEN_DOOR_OPEN : Sounds.BLOCK_WOODEN_DOOR_CLOSE,
+                    SoundCategory.BLOCK, 0.5f, 1.0f);
+            return true;
+        }
+        if (isTrapdoor(clicked)) {
+            if (Blocks.isNamed(clicked, "iron_trapdoor")) return false;
+            boolean open = !isOpen(clicked);
+            world.setBlockAndUpdate(x, y, z, withOpen(clicked, open));
+            Effects.sound(world, x + 0.5, y + 0.5, z + 0.5,
+                    open ? Sounds.BLOCK_WOODEN_TRAPDOOR_OPEN : Sounds.BLOCK_WOODEN_TRAPDOOR_CLOSE,
                     SoundCategory.BLOCK, 0.5f, 1.0f);
             return true;
         }
@@ -390,6 +450,10 @@ public final class BlockInteractionService {
         return !state.getType().getName().contains("trapdoor");
     }
 
+    private static boolean isTrapdoor(WrappedBlockState state) {
+        return state != null && state.getType().getName().endsWith("_trapdoor");
+    }
+
     private static boolean isFenceGate(WrappedBlockState state) {
         return state != null && state.getType().getName().endsWith("_fence_gate");
     }
@@ -400,14 +464,20 @@ public final class BlockInteractionService {
 
     private static void placeDoor(ServerPlayer player, World world, InteractionHand hand,
                                   int x, int y, int z, WrappedBlockState block) {
-        if (y + 1 >= 256 || !Blocks.isReplaceable(world.getBlockAt(x, y + 1, z))) return;
+        if (y + 1 >= world.getMaxY() || !Blocks.inTag(world.getBlockAt(x, y + 1, z), BlockTags.REPLACEABLE)) return;
+        WrappedBlockState previousLower = world.getBlockAt(x, y, z);
         WrappedBlockState lower = block.clone();
         lower.setHalf(Half.LOWER);
         WrappedBlockState upper = block.clone();
         upper.setHalf(Half.UPPER);
         if (upper.hasProperty(StateValue.HINGE)) upper.setHinge(Hinge.LEFT);
-        world.setBlockAndUpdate(x, y, z, lower);
-        world.setBlockAndUpdate(x, y + 1, z, upper);
+        boolean lowerPlaced = world.setBlockAndUpdate(x, y, z, lower);
+        if (!lowerPlaced) return;
+        boolean upperPlaced = world.setBlockAndUpdate(x, y + 1, z, upper);
+        if (!upperPlaced) {
+            world.setBlockAndUpdate(x, y, z, previousLower);
+            return;
+        }
         Effects.blockPlace(world, x, y, z, lower);
         if (player.getGameModeEnum() != GameMode.CREATIVE) {
             consumeHeldItem(player, hand);
@@ -425,33 +495,29 @@ public final class BlockInteractionService {
     private static void lightFire(ServerPlayer player, World world, InteractionHand hand,
                                   int x, int y, int z, int face) {
         WrappedBlockState clicked = world.getBlockAt(x, y, z);
-        if (Blocks.isTnt(clicked)) {
-            if (Blocks.isPrimedTnt(clicked)) return;
-            if (world.setBlockAndUpdate(x, y, z, Blocks.primedTnt())) {
-                world.blockUpdates().reschedule(x, y, z, 80);
-                Effects.sound(world, x + 0.5, y + 0.5, z + 0.5,
-                        Sounds.ITEM_FLINTANDSTEEL_USE, SoundCategory.PLAYER, 1.0f, 1.0f);
-                Effects.sound(world, x + 0.5, y + 0.5, z + 0.5,
-                        Sounds.ENTITY_TNT_PRIMED, SoundCategory.BLOCK, 1.0f, 1.0f);
-                if (player.getGameModeEnum() != GameMode.CREATIVE) {
-                    damageHeldItem(player, hand);
-                    player.sendInventory();
-                }
+        if (Blocks.isNamed(clicked, "tnt")) {
+            PrimedTntEntity.prime(world, x, y, z, PrimedTntEntity.FUSE_TICKS);
+            Effects.sound(world, x + 0.5, y + 0.5, z + 0.5,
+                    Sounds.ITEM_FLINTANDSTEEL_USE, SoundCategory.PLAYER, 1.0f, 1.0f);
+            if (player.getGameModeEnum() != GameMode.CREATIVE) {
+                damageHeldItem(player, hand);
+                player.sendInventory();
             }
             return;
         }
         List<int[]> activated = PortalDetector.activateNear(world, x, y, z);
         boolean used = false;
-        for (int[] position : activated) broadcast(world, position[0], position[1], position[2], Blocks.NETHER_PORTAL);
+        for (int[] position : activated) broadcast(world, position[0], position[1], position[2], Blocks.state("nether_portal"));
         if (activated.isEmpty() && face >= 0 && face < FACE_OFFSETS.length) {
             int[] offset = FACE_OFFSETS[face];
             int fx = x + offset[0], fy = y + offset[1], fz = z + offset[2];
-            if (Blocks.isReplaceable(world.getBlockAt(fx, fy, fz))) {
-                WrappedBlockState fire = Blocks.FIRE.clone();
+            if (Blocks.inTag(world.getBlockAt(fx, fy, fz), BlockTags.REPLACEABLE)) {
+                WrappedBlockState fire = Blocks.state("fire").clone();
                 if (fire.hasProperty(StateValue.AGE)) fire.setAge(0);
-                world.setBlockAndUpdate(fx, fy, fz, fire);
-                Effects.blockPlace(world, fx, fy, fz, fire);
-                used = true;
+                if (world.setBlockAndUpdate(fx, fy, fz, fire)) {
+                    Effects.blockPlace(world, fx, fy, fz, fire);
+                    used = true;
+                }
             }
         }
         if (!used && activated.isEmpty()) return;
@@ -476,10 +542,10 @@ public final class BlockInteractionService {
         if (held.getType() == ItemTypes.BUCKET) {
             WrappedBlockState clicked = world.getBlockAt(x, y, z);
             ItemType filled = null;
-            if (Blocks.isWater(clicked) && Blocks.fluidLevel(clicked) == 0) filled = ItemTypes.WATER_BUCKET;
-            else if (Blocks.isLava(clicked) && Blocks.fluidLevel(clicked) == 0) filled = ItemTypes.LAVA_BUCKET;
+            if (Blocks.isNamed(clicked, "water") && fluidLevelOf(clicked) == 0) filled = ItemTypes.WATER_BUCKET;
+            else if (Blocks.isNamed(clicked, "lava") && fluidLevelOf(clicked) == 0) filled = ItemTypes.LAVA_BUCKET;
             if (filled == null) return false;
-            world.setBlockAndUpdate(x, y, z, Blocks.AIR);
+            if (!world.setBlockAndUpdate(x, y, z, Blocks.state("air"))) return false;
             replaceHeldItem(player, hand, ItemStack.builder().type(filled).amount(1)
                     .version(PacketEventsStateMappings.STATE_VERSION).build());
             Effects.sound(world, x + 0.5, y + 0.5, z + 0.5,
@@ -491,18 +557,31 @@ public final class BlockInteractionService {
         WrappedBlockState fluid = null;
         Sound sound = null;
         if (held.getType() == ItemTypes.WATER_BUCKET) {
-            fluid = Blocks.WATER;
+            fluid = Blocks.state("water");
             sound = Sounds.ITEM_BUCKET_EMPTY;
         } else if (held.getType() == ItemTypes.LAVA_BUCKET) {
-            fluid = Blocks.LAVA;
+            fluid = Blocks.state("lava");
             sound = Sounds.ITEM_BUCKET_EMPTY_LAVA;
         }
         if (fluid == null) return false;
-        int[] offset = FACE_OFFSETS[face];
-        int tx = x + offset[0], ty = y + offset[1], tz = z + offset[2];
-        if (!Blocks.isReplaceable(world.getBlockAt(tx, ty, tz))) return false;
-        WrappedBlockState placed = Blocks.fluidAt(fluid, 0);
-        world.setBlockAndUpdate(tx, ty, tz, placed);
+        WrappedBlockState clicked = world.getBlockAt(x, y, z);
+        int tx, ty, tz;
+        if (isReplaceableTarget(clicked)) {
+            tx = x; ty = y; tz = z;
+        } else {
+            int[] offset = FACE_OFFSETS[face];
+            tx = x + offset[0];
+            ty = y + offset[1];
+            tz = z + offset[2];
+        }
+        if (ty < world.getMinY() || ty >= world.getMaxY()) return false;
+        int playerX = (int) Math.floor(player.getX()), playerZ = (int) Math.floor(player.getZ());
+        int feetY = (int) Math.floor(player.getY());
+        if (tx == playerX && tz == playerZ && (ty == feetY || ty == feetY + 1)) return false;
+        WrappedBlockState target = world.getBlockAt(tx, ty, tz);
+        if (!Blocks.inTag(target, BlockTags.REPLACEABLE) || (target != null && target.isFluid())) return false;
+        WrappedBlockState placed = fluidWithLevel(fluid, 0);
+        if (!world.setBlockAndUpdate(tx, ty, tz, placed)) return false;
         Effects.blockPlace(world, tx, ty, tz, placed);
         replaceHeldItem(player, hand, ItemStack.builder().type(ItemTypes.BUCKET).amount(1)
                 .version(PacketEventsStateMappings.STATE_VERSION).build());
@@ -517,10 +596,10 @@ public final class BlockInteractionService {
     }
 
     private static WrappedBlockState blockFor(ItemStack held) {
-        if(held==null||held.isEmpty())return Blocks.AIR;
+        if(held==null||held.isEmpty())return Blocks.state("air");
         ItemType type=held.getType();
         StateType placed=type.getPlacedType();
-        if(placed==null||placed.isAir())return Blocks.AIR;
+        if(placed==null||placed.isAir())return Blocks.state("air");
         // Legacy stacks carry the variant in four metadata bits. Resolve that combined id
         // through the 1.12.2 state registry, then promote the resulting block type to the
         // authoritative registry so modern properties are available.
@@ -535,7 +614,7 @@ public final class BlockInteractionService {
         }
         WrappedBlockState state=WrappedBlockState.getDefaultState(
                 PacketEventsStateMappings.STATE_VERSION, placed);
-        return state==null?Blocks.AIR:PacketEventsStateMappings.state(state, PacketEventsStateMappings.STATE_VERSION);
+        return state==null?Blocks.state("air"):PacketEventsStateMappings.state(state, PacketEventsStateMappings.STATE_VERSION);
     }
 
     /** Applies the common vanilla orientation properties using PE's typed state API. */
@@ -584,4 +663,16 @@ public final class BlockInteractionService {
         }
         return looking.getOppositeFace();
     }
+
+    private static int fluidLevelOf(WrappedBlockState state) {
+        return state != null && state.hasProperty(StateValue.LEVEL) ? state.getLevel() : 0;
+    }
+
+
+    private static WrappedBlockState fluidWithLevel(WrappedBlockState fluid, int level) {
+        WrappedBlockState copy = fluid.clone();
+        copy.setLevel(Math.max(0, Math.min(15, level)));
+        return copy;
+    }
+
 }

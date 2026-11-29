@@ -21,6 +21,7 @@ import net.vibmc.world.World;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -48,7 +49,7 @@ public final class WindowService {
 
     private static final class DragState {
         private final int type;
-        private final Set<Integer> slots = new HashSet<Integer>();
+        private final Set<Integer> slots = new LinkedHashSet<Integer>();
 
         private DragState(int type) {
             this.type = type;
@@ -68,7 +69,12 @@ public final class WindowService {
     }
 
     public static void open(ServerPlayer player, WindowSession session) {
-        if (player.getUser() == null) return;
+        if (player.getUser() == null || !player.isAlive()
+                || player.getGameModeEnum() == GameMode.SPECTATOR) return;
+        WindowSession previous = player.getOpenWindow();
+        if (previous != null) {
+            returnOpenWindowItems(player, previous);
+        }
         player.setOpenWindow(session);
         player.nextInventoryStateId();
         player.getUser().sendPacket(openPacket(session.windowId(), session.type(),
@@ -81,21 +87,29 @@ public final class WindowService {
         }
     }
 
-    /** Closes the current window, returning cursor and personal-grid contents to the inventory. */
-    public static void close(ServerPlayer player, boolean tellClient) {
-        WindowSession session = player.getOpenWindow();
+    private static void returnOpenWindowItems(ServerPlayer player, WindowSession session) {
         returnToInventory(player, player.getCarriedItem());
         player.setCarriedItem(ItemStack.EMPTY);
         DRAGS.remove(player);
+        if (session != null && session.type() == WindowSession.Type.CHEST) {
+            Effects.sound(player.getWorld(), player.getX(), player.getY(), player.getZ(),
+                    Sounds.BLOCK_CHEST_CLOSE, SoundCategory.BLOCK, 0.5f, 1.0f);
+        }
+        if (session != null && session.type() == WindowSession.Type.CRAFTING_TABLE && session.grid() != null) {
+            for (ItemStack leftover : session.grid().clearAndCollect()) returnToInventory(player, leftover);
+        }
+        // Always return the personal 2x2 grid; it's inaccessible while other windows are open.
+        for (ItemStack leftover : player.getCrafting().clearAndCollect()) returnToInventory(player, leftover);
+    }
+
+    /** Closes the current window, returning cursor and personal-grid contents to the inventory. */
+    public static void close(ServerPlayer player, boolean tellClient) {
+        WindowSession session = player.getOpenWindow();
+        returnOpenWindowItems(player, session);
         if (session != null) {
-            if (session.type() == WindowSession.Type.CHEST) {
-                Effects.sound(player.getWorld(), player.getX(), player.getY(), player.getZ(),
-                        Sounds.BLOCK_CHEST_CLOSE, SoundCategory.BLOCK, 0.5f, 1.0f);
-            }
-            // A workbench's 3x3 grid lives in the world; closing the window must keep it there.
+            // 3x3 contents were already returned in returnOpenWindowItems; keep the block grid state.
             player.setOpenWindow(null);
         }
-        for (ItemStack leftover : player.getCrafting().clearAndCollect()) returnToInventory(player, leftover);
         player.nextInventoryStateId();
         if (tellClient && player.getUser() != null) {
             player.getUser().sendPacket(new WrapperPlayServerCloseWindow(
@@ -105,7 +119,9 @@ public final class WindowService {
     }
 
     private static void returnToInventory(ServerPlayer player, ItemStack item) {
-        if (item != null && !item.isEmpty()) player.getInventory().addItem(item);
+        if (item == null || item.isEmpty()) return;
+        int leftover = player.getInventory().addItem(item);
+        if (leftover > 0) spawnDrop(player, withAmount(item, leftover));
     }
 
     public static void click(ServerPlayer player, int windowId, int slot, int button, WindowClickType type) {
@@ -124,6 +140,7 @@ public final class WindowService {
      */
     public static void click(ServerPlayer player, int windowId, int slot, int button,
                              WindowClickType type, int actionNumber, int clientStateId) {
+        WindowSession session = player.getOpenWindow();
         boolean stale = usesStateId(player) && clientStateId >= 0
                 && clientStateId != player.inventoryStateId();
         try {
@@ -132,6 +149,9 @@ public final class WindowService {
         } finally {
             confirm(player, windowId, actionNumber);
             refresh(player);
+            if (!stale && session != null && windowId == session.windowId()) {
+                refreshSharedViewers(player, session);
+            }
         }
     }
 
@@ -148,6 +168,7 @@ public final class WindowService {
     }
 
     private static void apply(ServerPlayer player, int windowId, int slot, int button, WindowClickType type) {
+        if (player.getGameModeEnum() == GameMode.SPECTATOR || !player.isAlive()) return;
         WindowSession session = player.getOpenWindow();
         if (windowId == PLAYER_WINDOW && session != null) {
             close(player, false);
@@ -273,15 +294,26 @@ public final class WindowService {
         ItemStack moving = get(player, session, slot);
         if (moving.isEmpty()) return;
         if (isResultSlot(session, slot)) {
-            // addItem stores whatever fits, so a partial fit used to hand out free items
-            // without consuming the ingredients.
-            if (isCraftingResult(session, slot)
-                    && roomFor(player.getInventory(), moving) < moving.getAmount()) return;
+            if (isCraftingResult(session, slot)) {
+                for (int crafted = 0; crafted < 256; crafted++) {
+                    ItemStack result = get(player, session, slot);
+                    if (result.isEmpty()) return;
+                    // addItem stores whatever fits, so a partial fit used to hand out free items
+                    // without consuming the ingredients.
+                    if (roomFor(player.getInventory(), result) < result.getAmount()) return;
+                    int leftover = player.getInventory().addItem(result);
+                    if (leftover == result.getAmount()) return;
+                    if (leftover > 0) {
+                        set(player, session, slot, withAmount(result, leftover));
+                        return;
+                    }
+                    craftingGrid(player, session).consumeIngredients();
+                }
+                return;
+            }
             int leftover = player.getInventory().addItem(moving);
             if (leftover == moving.getAmount()) return;
-            if (isCraftingResult(session, slot)) {
-                craftingGrid(player, session).consumeIngredients();
-            } else if (leftover <= 0) {
+            if (leftover <= 0) {
                 set(player, session, slot, ItemStack.EMPTY);
             } else {
                 ItemStack remaining = moving.copy();
@@ -315,6 +347,8 @@ public final class WindowService {
                 player.setArmorPiece(armorSlot, moving);
                 return 0;
             }
+            if (slot >= 36 && slot <= 44) return addToMainRange(player.getInventory(), 9, 35, moving);
+            if (slot >= 9 && slot <= 35) return addToMainRange(player.getInventory(), 0, 8, moving);
             return moving.getAmount();
         }
         if (session.type() == WindowSession.Type.CRAFTING_TABLE) return insertIntoCraftingGrid(session, moving);
@@ -350,7 +384,14 @@ public final class WindowService {
             return !Smelting.result(moving).isEmpty() ? addToSlot(slots, Furnace.INPUT, moving) : moving.getAmount();
         }
         if (slot >= session.type().topSize()) {
-            if (!Smelting.result(moving).isEmpty()) return addToSlot(slots, Furnace.INPUT, moving);
+            if (!Smelting.result(moving).isEmpty()) {
+                int leftover = addToSlot(slots, Furnace.INPUT, moving);
+                if (leftover <= 0) return 0;
+                if (Smelting.burnTime(moving) > 0) {
+                    return addToSlot(slots, Furnace.FUEL, withAmount(moving, leftover));
+                }
+                return leftover;
+            }
             if (Smelting.burnTime(moving) > 0) return addToSlot(slots, Furnace.FUEL, moving);
             return moving.getAmount();
         }
@@ -360,8 +401,9 @@ public final class WindowService {
     private static int addToSlot(Inventory slots, int index, ItemStack stack) {
         ItemStack existing = slots.getSlot(index);
         if (existing.isEmpty()) {
-            slots.setSlot(index, stack.copy());
-            return 0;
+            int amount = Math.min(stack.getAmount(), stack.getType().getMaxAmount());
+            slots.setSlot(index, withAmount(stack, amount));
+            return stack.getAmount() - amount;
         }
         if (!sameKind(existing, stack)) return stack.getAmount();
         int room = existing.getType().getMaxAmount() - existing.getAmount();
@@ -369,6 +411,27 @@ public final class WindowService {
         int moved = Math.min(room, stack.getAmount());
         slots.setSlot(index, withAmount(existing, existing.getAmount() + moved));
         return stack.getAmount() - moved;
+    }
+
+    private static int addToMainRange(Inventory inventory, int start, int end, ItemStack stack) {
+        int remaining = stack.getAmount();
+        for (int slot = start; slot <= end && remaining > 0; slot++) {
+            ItemStack existing = inventory.getSlot(slot);
+            if (existing.isEmpty() || !sameKind(existing, stack)) continue;
+            int room = existing.getType().getMaxAmount() - existing.getAmount();
+            if (room <= 0) continue;
+            int moved = Math.min(room, remaining);
+            inventory.setSlot(slot, withAmount(existing, existing.getAmount() + moved));
+            remaining -= moved;
+        }
+        int max = stack.getType().getMaxAmount();
+        for (int slot = start; slot <= end && remaining > 0; slot++) {
+            if (!inventory.getSlot(slot).isEmpty()) continue;
+            int moved = Math.min(max, remaining);
+            inventory.setSlot(slot, withAmount(stack, moved));
+            remaining -= moved;
+        }
+        return remaining;
     }
 
     /** Number keys swap with the hotbar; F swaps with the offhand. */
@@ -384,7 +447,7 @@ public final class WindowService {
             return;
         }
         ItemStack hotbar = player.getInventory().getSlot(button);
-        if (!hotbar.isEmpty() && !clicked.isEmpty() && !accepts(player, session, slot, hotbar)) return;
+        if (!hotbar.isEmpty() && !accepts(player, session, slot, hotbar)) return;
         set(player, session, slot, hotbar);
         player.getInventory().setSlot(button, clicked);
     }
@@ -400,13 +463,18 @@ public final class WindowService {
         int amount = carried.isEmpty() ? 0 : carried.getAmount();
         if (amount >= max) return;
         int size = size(player, session);
-        for (int index = 0; index < size && amount < max; index++) {
-            if (isResultSlot(session, index) || (session == null && index >= 5 && index <= 8)) continue;
-            ItemStack found = get(player, session, index);
-            if (found.isEmpty() || !sameKind(found, target)) continue;
-            int take = Math.min(max - amount, found.getAmount());
-            set(player, session, index, withAmount(found, found.getAmount() - take));
-            amount += take;
+        // Vanilla collects partial stacks before full stacks.
+        for (int pass = 0; pass < 2 && amount < max; pass++) {
+            boolean partialOnly = pass == 0;
+            for (int index = 0; index < size && amount < max; index++) {
+                if (isResultSlot(session, index) || (session == null && index >= 5 && index <= 8)) continue;
+                ItemStack found = get(player, session, index);
+                if (found.isEmpty() || !sameKind(found, target)) continue;
+                if (partialOnly && found.getAmount() >= max) continue;
+                int take = Math.min(max - amount, found.getAmount());
+                set(player, session, index, withAmount(found, found.getAmount() - take));
+                amount += take;
+            }
         }
         player.setCarriedItem(withAmount(target, amount));
     }
@@ -434,7 +502,7 @@ public final class WindowService {
         ItemStack existing = get(player, session, slot);
         if (existing.isEmpty()) return true;
         ItemStack carried = player.getCarriedItem();
-        if (drag.type == DRAG_LEFT || carried.isEmpty() || !sameKind(existing, carried)) return false;
+        if (carried.isEmpty() || !sameKind(existing, carried)) return false;
         return existing.getAmount() < existing.getType().getMaxAmount();
     }
 
@@ -519,10 +587,12 @@ public final class WindowService {
         return session == null || session.grid() == null ? player.getCrafting() : session.grid();
     }
 
+    private static int roomFor(Inventory inventory, ItemStack item) {
+        return inventory == null || item == null ? 0 : inventory.roomFor(item);
+    }
+
     private static boolean sameKind(ItemStack first, ItemStack second) {
-        return first.getType() == second.getType()
-                && first.getDamageValue() == second.getDamageValue()
-                && Objects.equals(first.getNBT(), second.getNBT());
+        return Inventory.similar(first, second);
     }
 
     private static ItemStack withAmount(ItemStack source, int amount) {
@@ -555,6 +625,60 @@ public final class WindowService {
         // Window Items only carries the cursor since 1.17.1; older clients need Set Slot.
         if (version.isOlderThan(ClientVersion.V_1_17_1)) {
             player.getUser().sendPacket(new WrapperPlayServerSetSlot(CARRIED_SLOT, stateId, CARRIED_SLOT, carried));
+        }
+    }
+
+    /**
+     * Refreshes other online players looking at the same block container. Each viewer keeps its own
+     * window id, state id, cursor, and player inventory, while shared top slots come from the block.
+     */
+    public static void refreshSharedViewers(ServerPlayer actor, WindowSession session) {
+        if (session == null || !session.isBlockBacked()) return;
+        net.vibmc.server.VibMC server = net.vibmc.server.VibMC.getInstance();
+        if (server != null) {
+            refreshSharedViewers(actor, session, server.getPlayerManager().getOnlinePlayers());
+            return;
+        }
+        if (actor == null || actor.getWorld() == null) return;
+        List<ServerPlayer> viewers = new ArrayList<ServerPlayer>();
+        for (net.vibmc.entity.Entity entity : actor.getWorld().getEntities()) {
+            if (entity instanceof ServerPlayer) viewers.add((ServerPlayer) entity);
+        }
+        refreshSharedViewers(actor, session, viewers);
+    }
+
+    static void refreshSharedViewers(ServerPlayer actor, WindowSession session,
+                                     Iterable<ServerPlayer> viewers) {
+        if (session == null || !session.isBlockBacked() || viewers == null) return;
+        for (ServerPlayer viewer : viewers) {
+            if (viewer == null || viewer == actor || viewer.getUser() == null || !viewer.isInWorld()) continue;
+            if (actor != null && viewer.getWorld() != actor.getWorld()) continue;
+            WindowSession open = viewer.getOpenWindow();
+            if (open == null || open.type() != session.type()) continue;
+            if (open.blockPosition() != session.blockPosition()) continue;
+            refreshSharedViewer(viewer, open);
+        }
+    }
+
+    private static void refreshSharedViewer(ServerPlayer viewer, WindowSession session) {
+        int stateId = viewer.nextInventoryStateId();
+        if (viewer.getUser() == null) return;
+        ClientVersion version = viewer.getUser().getClientVersion();
+        ItemStack carried = viewer.sanitizeForClient(viewer.getCarriedItem());
+
+        List<ItemStack> items = new ArrayList<ItemStack>();
+        for (int slot = 0; slot < session.size(); slot++) {
+            items.add(viewer.sanitizeForClient(get(viewer, session, slot)));
+        }
+        viewer.getUser().sendPacket(new WrapperPlayServerWindowItems(
+                session.windowId(), stateId, items, carried));
+        if (version.isOlderThan(ClientVersion.V_1_17_1)) {
+            viewer.getUser().sendPacket(new WrapperPlayServerSetSlot(CARRIED_SLOT, stateId, CARRIED_SLOT, carried));
+        }
+        if (session.type() == WindowSession.Type.FURNACE) {
+            net.vibmc.world.Furnace furnace = viewer.getWorld().blockEntities()
+                    .allFurnaces().get(session.blockPosition());
+            if (furnace != null) furnace.sendProgress(viewer, session.windowId());
         }
     }
 

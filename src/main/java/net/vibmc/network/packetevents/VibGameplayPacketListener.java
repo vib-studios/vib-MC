@@ -1,4 +1,5 @@
 package net.vibmc.network.packetevents;
+import net.vibmc.world.Blocks;
 
 import com.github.retrooper.packetevents.event.PacketListener;
 import com.github.retrooper.packetevents.event.PacketReceiveEvent;
@@ -107,12 +108,7 @@ public final class VibGameplayPacketListener implements PacketListener {
             WrapperPlayClientCreativeInventoryAction wrapper = new WrapperPlayClientCreativeInventoryAction(event);
             int slot = wrapper.getSlot();
             ItemStack stack = wrapper.getItemStack();
-            submit(player, () -> {
-                if (player.getGameModeEnum() == GameMode.CREATIVE && slot >= 36 && slot <= 44) {
-                    player.getInventory().setSlot(slot - 36, stack);
-                    player.sendInventory();
-                }
-            });
+            submit(player, () -> handleCreativeInventoryAction(player, slot, stack));
             event.setCancelled(true);
         } else if (event.getPacketType() == PacketType.Play.Client.CHAT_COMMAND) {
             String command = new WrapperPlayClientChatCommand(event).getCommand();
@@ -128,7 +124,12 @@ public final class VibGameplayPacketListener implements PacketListener {
             event.setCancelled(true);
         } else if (event.getPacketType() == PacketType.Play.Client.HELD_ITEM_CHANGE) {
             int slot = new WrapperPlayClientHeldItemChange(event).getSlot();
-            submit(player, () -> {player.setHeldItemSlot(slot);player.broadcastEquipment();});
+            submit(player, () -> handleHeldItemChange(player, slot));
+            event.setCancelled(true);
+        } else if (event.getPacketType() == PacketType.Play.Client.ANIMATION) {
+            WrapperPlayClientAnimation wrapper = new WrapperPlayClientAnimation(event);
+            com.github.retrooper.packetevents.protocol.player.InteractionHand hand = wrapper.getHand();
+            submit(player, () -> net.vibmc.world.Effects.swing(player, hand));
             event.setCancelled(true);
         } else if (event.getPacketType() == PacketType.Play.Client.CLICK_WINDOW) {
             WrapperPlayClientClickWindow wrapper = new WrapperPlayClientClickWindow(event);
@@ -158,11 +159,10 @@ public final class VibGameplayPacketListener implements PacketListener {
         } else if (event.getPacketType() == PacketType.Play.Client.PLAYER_DIGGING) {
             WrapperPlayClientPlayerDigging wrapper = new WrapperPlayClientPlayerDigging(event);
             Vector3i position = wrapper.getBlockPosition();
-            String action = wrapper.getAction().name();
-            int status = "FINISHED_DIGGING".equals(action) ? 2 : "START_DIGGING".equals(action) ? 0 : 1;
-            int x = position.getX(), y = position.getY(), z = position.getZ(), sequence=wrapper.getSequence();
+            com.github.retrooper.packetevents.protocol.player.DiggingAction action = wrapper.getAction();
+            int x = position.getX(), y = position.getY(), z = position.getZ(), sequence = wrapper.getSequence();
             submit(player, () -> {
-                BlockInteractionService.dig(player, status, x, y, z);
+                handlePlayerDigging(player, action, x, y, z);
                 player.acknowledgeBlockChange(sequence);
             });
             event.setCancelled(true);
@@ -221,8 +221,120 @@ public final class VibGameplayPacketListener implements PacketListener {
         }
     }
 
+    static void handleCreativeInventoryAction(ServerPlayer player, int slot, ItemStack stack) {
+        if (player == null || player.getGameModeEnum() != GameMode.CREATIVE) {
+            if (player != null) player.sendInventory();
+            return;
+        }
+        ItemStack item = stack == null ? ItemStack.EMPTY : stack.copy();
+        if (slot == -1) {
+            if (!item.isEmpty()) dropCreativeItem(player, item);
+            player.sendInventory();
+            return;
+        }
+        int windowSlots = net.vibmc.inventory.PlayerInventory.windowSlots(
+                player.getUser() == null ? com.github.retrooper.packetevents.protocol.player.ClientVersion.getLatest()
+                        : player.getUser().getClientVersion());
+        if (slot <= 0 || slot >= windowSlots) {
+            player.sendInventory();
+            return;
+        }
+        player.setWindowSlot(slot, item);
+        player.sendInventory();
+    }
+
+    static void handlePlayerDigging(ServerPlayer player,
+                                     com.github.retrooper.packetevents.protocol.player.DiggingAction action,
+                                     int x, int y, int z) {
+        if (player == null || action == null || !player.isAlive()) return;
+        switch (action) {
+            case START_DIGGING:
+                BlockInteractionService.dig(player, 0, x, y, z);
+                return;
+            case FINISHED_DIGGING:
+                BlockInteractionService.dig(player, 2, x, y, z);
+                return;
+            case CANCELLED_DIGGING:
+                BlockInteractionService.dig(player, 1, x, y, z);
+                return;
+            case DROP_ITEM:
+                dropHeldItem(player, 1);
+                return;
+            case DROP_ITEM_STACK:
+                dropHeldItem(player, Integer.MAX_VALUE);
+                return;
+            case SWAP_ITEM_WITH_OFFHAND:
+                swapOffhand(player);
+                return;
+            case RELEASE_USE_ITEM:
+            case CHANGE_DESTROY_DIRECTION:
+            case STAB:
+            default:
+                return;
+        }
+    }
+
+    private static void dropHeldItem(ServerPlayer player, int amount) {
+        if (player == null || amount <= 0) return;
+        if (player.getGameModeEnum() == GameMode.SPECTATOR) return;
+        net.vibmc.inventory.Inventory inventory = player.getInventory();
+        int slot = player.getHeldItemSlot();
+        ItemStack stack = inventory.getSlot(slot);
+        if (stack == null || stack.isEmpty()) return;
+        int take = Math.min(amount, stack.getAmount());
+        ItemStack drop = stack.copy();
+        drop.setAmount(take);
+        spawnDroppedItem(player, drop);
+        if (player.getGameModeEnum() == GameMode.CREATIVE) {
+            // Creative inventory is unlimited: dropping spawns a copy, the held stack stays intact.
+            player.sendInventory();
+            return;
+        }
+        ItemStack remaining = stack.copy();
+        remaining.setAmount(stack.getAmount() - take);
+        inventory.setSlot(slot, remaining.getAmount() <= 0 ? ItemStack.EMPTY : remaining);
+        player.sendInventory();
+        player.broadcastEquipment();
+    }
+
+    private static void swapOffhand(ServerPlayer player) {
+        if (player == null) return;
+        if (player.getGameModeEnum() == GameMode.SPECTATOR) return;
+        ItemStack main = player.getInventory().getSlot(player.getHeldItemSlot());
+        ItemStack offhand = player.getOffhandItem();
+        player.getInventory().setSlot(player.getHeldItemSlot(), offhand == null ? ItemStack.EMPTY : offhand.copy());
+        player.setOffhandItem(main == null ? ItemStack.EMPTY : main.copy());
+        player.sendInventory();
+        player.broadcastEquipment();
+    }
+
+    private static void spawnDroppedItem(ServerPlayer player, ItemStack stack) {
+        net.vibmc.world.World world = player.getWorld();
+        if (world == null || stack == null || stack.isEmpty()) return;
+        net.vibmc.entity.mob.ItemEntity item = new net.vibmc.entity.mob.ItemEntity(
+                world, stack.copy(), player.getX(), player.getY() + 1.3, player.getZ(), player.getUuid());
+        double yawRad = Math.toRadians(player.getYaw());
+        double pitchRad = Math.toRadians(player.getPitch());
+        double speed = 0.3;
+        item.setVelocity(
+                -Math.sin(yawRad) * Math.cos(pitchRad) * speed,
+                -Math.sin(pitchRad) * speed + 0.1,
+                Math.cos(yawRad) * Math.cos(pitchRad) * speed);
+        world.addEntity(item);
+        net.vibmc.entity.mob.ItemEntity.spawnToViewers(item);
+    }
+
+    private static void dropCreativeItem(ServerPlayer player, ItemStack stack) {
+        net.vibmc.world.World world = player.getWorld();
+        if (world == null || stack == null || stack.isEmpty()) return;
+        net.vibmc.entity.mob.ItemEntity item = new net.vibmc.entity.mob.ItemEntity(
+                world, stack, player.getX(), player.getY() + 0.5, player.getZ(), player.getUuid());
+        world.addEntity(item);
+        net.vibmc.entity.mob.ItemEntity.spawnToViewers(item);
+    }
+
     // --- Gamemode switcher (F3+F4) 1.21.6+ ---
-    private static void handleChangeGameMode(ServerPlayer player, com.github.retrooper.packetevents.protocol.player.GameMode peMode) {
+    static void handleChangeGameMode(ServerPlayer player, com.github.retrooper.packetevents.protocol.player.GameMode peMode) {
         if (peMode == null) return;
         // Map PacketEvents GameMode to vib-MC GameMode
         GameMode target;
@@ -236,15 +348,36 @@ public final class VibGameplayPacketListener implements PacketListener {
                 return;
             }
         }
-        // Allow all players to use F3+F4 because we send op level 4 to everyone.
-        // The permission check for /gamemode command is separate; F3+F4 should work without op.
+        VibMC server = VibMC.getInstance();
+        if (server == null) return;
+        boolean allowed = server.getOperatorManager().isOperator(player.getUuid())
+                || server.getPluginManager().getPermissionManager().hasPermission(player, "vibmc.command.gamemode");
+        if (!allowed) {
+            player.setGameMode(player.getGameModeEnum());
+            return;
+        }
         player.setGameMode(target);
     }
 
     // --- Pick Block handling (vanilla PlayerInventory.addPickBlock) ---
 
-    private static void handlePickItem(ServerPlayer player, int windowSlot) {
-        int invSlot = windowSlotToInventorySlot(windowSlot);
+    static void handlePickItem(ServerPlayer player, int protocolSlot) {
+        if (player == null) return;
+        // The PICK_ITEM slot is an inventory index; 40 addresses the off-hand on 1.9+ clients.
+        if (protocolSlot == PICK_ITEM_OFFHAND_SLOT && supportsOffhandPick(player)) {
+            ItemStack offhand = player.getOffhandItem();
+            if (offhand == null || offhand.isEmpty()) return;
+            int swappable = getSwappableHotbarSlot(player);
+            ItemStack held = player.getInventory().getSlot(swappable);
+            player.getInventory().setSlot(swappable, offhand.copy());
+            player.setOffhandItem(held == null ? ItemStack.EMPTY : held.copy());
+            player.setHeldItemSlot(swappable);
+            sendHeldItemChange(player, swappable);
+            player.sendInventory();
+            player.broadcastEquipment();
+            return;
+        }
+        int invSlot = pickItemSlotToInventorySlot(protocolSlot);
         if (invSlot < 0 || invSlot >= player.getInventory().getSize()) return;
         ItemStack source = player.getInventory().getSlot(invSlot);
         if (source.isEmpty()) return;
@@ -260,15 +393,25 @@ public final class VibGameplayPacketListener implements PacketListener {
         player.broadcastEquipment();
     }
 
-    private static void handlePickItemFromBlock(ServerPlayer player, Vector3i pos, boolean includeData) {
+    private static boolean supportsOffhandPick(ServerPlayer player) {
+        com.github.retrooper.packetevents.protocol.player.ClientVersion version =
+                player.getUser() == null ? null : player.getUser().getClientVersion();
+        return version == null || !version.isOlderThan(
+                com.github.retrooper.packetevents.protocol.player.ClientVersion.V_1_9);
+    }
+
+    static void handlePickItemFromBlock(ServerPlayer player, Vector3i pos, boolean includeData) {
         if (pos == null) return;
         net.vibmc.world.World world = player.getWorld();
         if (world == null) return;
         int x = pos.getX(), y = pos.getY(), z = pos.getZ();
-        if (y < 0 || y >= 256) return;
+        if (y < world.getMinY() || y >= world.getMaxY()) return;
         com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState block = world.getBlockAt(x, y, z);
-        if (block == null || net.vibmc.world.Blocks.same(block, net.vibmc.world.Blocks.AIR)) return;
-        ItemStack picked = blockToItem(block, player.getUser().getClientVersion());
+        if (block == null || Blocks.same(block, Blocks.state("air"))) return;
+        com.github.retrooper.packetevents.protocol.player.ClientVersion version = player.getUser() == null
+                ? com.github.retrooper.packetevents.protocol.player.ClientVersion.getLatest()
+                : player.getUser().getClientVersion();
+        ItemStack picked = blockToItem(block, version);
         if (picked.isEmpty()) return;
 
         boolean creative = player.getGameModeEnum() == GameMode.CREATIVE;
@@ -319,11 +462,12 @@ public final class VibGameplayPacketListener implements PacketListener {
 
     // --- Vanilla inventory helpers ---
 
-    private static int windowSlotToInventorySlot(int windowSlot) {
-        if (windowSlot >= 36 && windowSlot <= 44) return windowSlot - 36;
-        if (windowSlot >= 9 && windowSlot <= 35) return windowSlot;
-        if (windowSlot >= 0 && windowSlot <= 8) return windowSlot;
-        return -1;
+    private static final int PICK_ITEM_OFFHAND_SLOT = 40;
+
+    /** PICK_ITEM slot indices are inventory slots, not player-window slots. */
+    private static int pickItemSlotToInventorySlot(int protocolSlot) {
+        return protocolSlot >= 0 && protocolSlot < net.vibmc.inventory.PlayerInventory.MAIN_SLOTS
+                ? protocolSlot : -1;
     }
 
     private static boolean isValidHotbarIndex(int slot) {
@@ -402,8 +546,9 @@ public final class VibGameplayPacketListener implements PacketListener {
             com.github.retrooper.packetevents.protocol.item.type.ItemType itemType =
                     com.github.retrooper.packetevents.protocol.item.type.ItemTypes.getTypePlacingState(type);
             if (itemType != null) {
-                return ItemStack.builder().type(itemType).amount(1)
-                        .version(com.github.retrooper.packetevents.protocol.player.ClientVersion.getLatest()).build();
+                com.github.retrooper.packetevents.protocol.player.ClientVersion v = version == null
+                        ? com.github.retrooper.packetevents.protocol.player.ClientVersion.getLatest() : version;
+                return ItemStack.builder().type(itemType).amount(1).version(v).build();
             }
         } catch (Throwable ignored) {
         }
@@ -412,26 +557,34 @@ public final class VibGameplayPacketListener implements PacketListener {
             com.github.retrooper.packetevents.protocol.item.type.ItemType byName =
                     com.github.retrooper.packetevents.protocol.item.type.ItemTypes.getByName(name);
             if (byName != null) {
-                return ItemStack.builder().type(byName).amount(1)
-                        .version(com.github.retrooper.packetevents.protocol.player.ClientVersion.getLatest()).build();
+                com.github.retrooper.packetevents.protocol.player.ClientVersion v = version == null
+                        ? com.github.retrooper.packetevents.protocol.player.ClientVersion.getLatest() : version;
+                return ItemStack.builder().type(byName).amount(1).version(v).build();
             }
         } catch (Throwable ignored) {
         }
         try {
+            com.github.retrooper.packetevents.protocol.player.ClientVersion v = version == null
+                    ? com.github.retrooper.packetevents.protocol.player.ClientVersion.getLatest() : version;
             if (type == com.github.retrooper.packetevents.protocol.world.states.type.StateTypes.WATER) {
                 com.github.retrooper.packetevents.protocol.item.type.ItemType waterBucket =
                         com.github.retrooper.packetevents.protocol.item.type.ItemTypes.getByName("minecraft:water_bucket");
-                if (waterBucket != null) return ItemStack.builder().type(waterBucket).amount(1)
-                        .version(com.github.retrooper.packetevents.protocol.player.ClientVersion.getLatest()).build();
+                if (waterBucket != null) return ItemStack.builder().type(waterBucket).amount(1).version(v).build();
             }
             if (type == com.github.retrooper.packetevents.protocol.world.states.type.StateTypes.LAVA) {
                 com.github.retrooper.packetevents.protocol.item.type.ItemType lavaBucket =
                         com.github.retrooper.packetevents.protocol.item.type.ItemTypes.getByName("minecraft:lava_bucket");
-                if (lavaBucket != null) return ItemStack.builder().type(lavaBucket).amount(1)
-                        .version(com.github.retrooper.packetevents.protocol.player.ClientVersion.getLatest()).build();
+                if (lavaBucket != null) return ItemStack.builder().type(lavaBucket).amount(1).version(v).build();
             }
         } catch (Throwable ignored) {
         }
         return ItemStack.EMPTY;
+    }
+
+    /** Applies a hotbar selection only when it is inside the authoritative hotbar range. */
+    static void handleHeldItemChange(ServerPlayer player, int slot) {
+        if (player == null || slot < 0 || slot > 8) return;
+        player.setHeldItemSlot(slot);
+        player.broadcastEquipment();
     }
 }

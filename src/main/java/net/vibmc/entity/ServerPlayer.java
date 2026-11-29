@@ -1,4 +1,6 @@
 package net.vibmc.entity;
+import com.github.retrooper.packetevents.protocol.world.states.defaulttags.BlockTags;
+import net.vibmc.world.Blocks;
 
 import net.vibmc.inventory.Armor;
 import net.vibmc.inventory.Inventory;
@@ -105,7 +107,7 @@ public class ServerPlayer extends Entity {
 
     public void spawnAtSpawn() {
         int[] spawn;
-        int[] structureSpawn = net.vibmc.world.structure.StructureRegistry.spawnPoint(getWorld());
+        int[] structureSpawn = net.vibmc.world.gen.vanilla.structure.VanillaStructureRegistry.spawnPoint(getWorld());
         if (structureSpawn != null) spawn = getWorld().findDrySpawn(structureSpawn[0],structureSpawn[1],24);
         else spawn = getWorld().findDrySpawn(8, 8, 64);
         this.x = spawn[0] + 0.5;
@@ -173,6 +175,8 @@ public class ServerPlayer extends Entity {
     @Override
     protected void onDeath(){
         if(!isInWorld())return;
+        // Return cursor and crafting-grid contents before the death screen locks input.
+        try { net.vibmc.inventory.WindowService.close(this, false); } catch (Throwable ignored) {}
         net.vibmc.world.Effects.status(this,net.vibmc.world.Effects.STATUS_DEATH);
         net.vibmc.world.Effects.sound(world,x,y,z,
                 com.github.retrooper.packetevents.protocol.sound.Sounds.ENTITY_PLAYER_DEATH,
@@ -226,12 +230,12 @@ public class ServerPlayer extends Entity {
 
     public void broadcastEquipment(){
         VibMC server=VibMC.getInstance();
-        if(server!=null&&isInWorld())server.getPlayerManager().broadcastEquipment(this);
+        if(server!=null&&isInWorld()&&server.getPlayerManager()!=null)server.getPlayerManager().broadcastEquipment(this);
     }
 
     public void sendEntityFlags(){
         VibMC server=VibMC.getInstance();
-        if(server!=null&&isInWorld())server.getPlayerManager().broadcastEntityFlags(this);
+        if(server!=null&&isInWorld()&&server.getPlayerManager()!=null)server.getPlayerManager().broadcastEntityFlags(this);
     }
 
     /** Air-bubble metadata; index 1 has been the air supply since 1.9. */
@@ -265,21 +269,30 @@ public class ServerPlayer extends Entity {
     public boolean isSubmerged(){
         if(!isInWorld())return false;
         int bx=(int)Math.floor(x),by=(int)Math.floor(y),bz=(int)Math.floor(z);
-        if(by<0||by>=255)return false;
-        return net.vibmc.world.Blocks.isWater(world.getBlockAt(bx,by,bz))
-                || net.vibmc.world.Blocks.isWater(world.getBlockAt(bx,by+1,bz));
+        if(by < world.getMinY() || by + 1 >= world.getMaxY()) return false;
+        return Blocks.isNamed(world.getBlockAt(bx,by,bz), "water")
+                || Blocks.isNamed(world.getBlockAt(bx,by+1,bz), "water");
+    }
+
+    /** True when the block at the player's feet or head is water or lava. */
+    public boolean isTouchingFluid(){
+        if(!isInWorld())return false;
+        int bx=(int)Math.floor(x),by=(int)Math.floor(y),bz=(int)Math.floor(z);
+        if(by < world.getMinY() || by + 1 >= world.getMaxY()) return false;
+        return (world.getBlockAt(bx,by,bz) != null && world.getBlockAt(bx,by,bz).isFluid())
+                || (world.getBlockAt(bx,by+1,bz) != null && world.getBlockAt(bx,by+1,bz).isFluid());
     }
 
     private boolean isSafeStandingPosition(double testX,double testY,double testZ){
         int bx=(int)Math.floor(testX),by=(int)Math.floor(testY),bz=(int)Math.floor(testZ);
-        if(by<1||by>=255)return false;
+        if(by-1 < world.getMinY() || by+1 >= world.getMaxY()) return false;
         com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState feet=world.getBlockAt(bx,by,bz);
         com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState head=world.getBlockAt(bx,by+1,bz);
         com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState floor=world.getBlockAt(bx,by-1,bz);
-        return net.vibmc.world.Blocks.isAir(feet)
-                && net.vibmc.world.Blocks.isAir(head)
-                && !net.vibmc.world.Blocks.isAir(floor)
-                && !net.vibmc.world.Blocks.isFluid(floor);
+        return Blocks.inTag(feet, BlockTags.AIR)
+                && Blocks.inTag(head, BlockTags.AIR)
+                && !Blocks.inTag(floor, BlockTags.AIR)
+                && !(floor != null && floor.isFluid());
     }
 
     @Override
@@ -333,9 +346,9 @@ public class ServerPlayer extends Entity {
                 .getBlock(Math.floorMod(blockX, 16), blockY, Math.floorMod(blockZ, 16));
         com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState below = world.getChunk(Math.floorDiv(blockX, 16), Math.floorDiv(blockZ, 16))
                 .getBlock(Math.floorMod(blockX, 16), Math.max(0, blockY - 1), Math.floorMod(blockZ, 16));
-        boolean netherPortal = net.vibmc.world.Blocks.isNetherPortal(feet);
-        boolean endPortal = net.vibmc.world.Blocks.isEndPortal(feet)
-                || net.vibmc.world.Blocks.isEndPortal(below);
+        boolean netherPortal = Blocks.isNamed(feet, "nether_portal");
+        boolean endPortal = Blocks.isNamed(feet, "end_portal")
+                || Blocks.isNamed(below, "end_portal");
         if (!netherPortal && !endPortal) {
             portalTicks = 0;
             return;
@@ -384,10 +397,11 @@ public class ServerPlayer extends Entity {
         } else {
             floatingCandidate = hasClientPosition && currentY - lastClientY >= -0.03125;
         }
-        if (hasClientPosition && !reportedOnGround && currentY < lastClientY) {
+        boolean touchingFluid = isTouchingFluid();
+        if (hasClientPosition && !reportedOnGround && !touchingFluid && currentY < lastClientY) {
             fallDistance += (float) (lastClientY - currentY);
-        } else if (reportedOnGround) {
-            if (fallDistance > 3.0f && gameMode != GameMode.CREATIVE && gameMode != GameMode.SPECTATOR) {
+        } else if (reportedOnGround || touchingFluid) {
+            if (reportedOnGround && !touchingFluid && fallDistance > 3.0f && gameMode != GameMode.CREATIVE && gameMode != GameMode.SPECTATOR) {
                 hurt(fallDistance - 3.0f, DamageSource.FALL);
             }
             fallDistance = 0.0f;
@@ -425,6 +439,7 @@ public class ServerPlayer extends Entity {
         floatingTicks = 0;
         floatingCandidate = false;
         hasClientPosition = false;
+        fallDistance = 0.0f;
         boolean confirmsTeleport=user!=null&&user.getClientVersion().isNewerThanOrEquals(
                 com.github.retrooper.packetevents.protocol.player.ClientVersion.V_1_9);
         int teleportId=confirmsTeleport?nextTeleportId++:0;
@@ -432,7 +447,7 @@ public class ServerPlayer extends Entity {
         pendingTeleportId=confirmsTeleport?teleportId:-1;
         if(user!=null)send(new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerPlayerPositionAndLook(x,y,z,yaw,pitch,(byte)0,teleportId,true));
         VibMC server = VibMC.getInstance();
-        if (server != null) server.getPlayerManager().broadcastPlayerPosition(this);
+        if (server != null && server.getPlayerManager() != null) server.getPlayerManager().broadcastPlayerPosition(this);
     }
 
     private void send(com.github.retrooper.packetevents.wrapper.PacketWrapper<?> packet){user.sendPacket(packet);}
@@ -593,13 +608,38 @@ public class ServerPlayer extends Entity {
     }
 
     public void addItem(ItemStack item) {
-        store.main().addItem(item);
-        sendInventory();
+        if (item == null || item.isEmpty()) return;
+        int leftover = store.main().addItem(item);
+        if (leftover > 0) {
+            World world = getWorld();
+            if (world != null) {
+                int maxStack = Math.max(1, item.getType().getMaxAmount());
+                int toDrop = leftover;
+                while (toDrop > 0) {
+                    int dropAmount = Math.min(maxStack, toDrop);
+                    ItemStack drop = item.copy();
+                    drop.setAmount(dropAmount);
+                    net.vibmc.entity.mob.ItemEntity dropEntity = new net.vibmc.entity.mob.ItemEntity(
+                            world, drop, getX(), getY() + 0.5, getZ(), getUuid());
+                    world.addEntity(dropEntity);
+                    net.vibmc.entity.mob.ItemEntity.spawnToViewers(dropEntity);
+                    toDrop -= dropAmount;
+                }
+            }
+        }
+        if (item.getAmount() - Math.max(0, leftover) > 0 || openWindow != null) sendInventory();
     }
 
-    /** Sends the player's own window with the slot count their client version understands. */
+    /**
+     * Sends the player's authoritative inventory view. When a container window is open, refresh the
+     * open window so the player inventory portion stays in sync with the client.
+     */
     public void sendInventory() {
         if (user == null) return;
+        if (openWindow != null) {
+            net.vibmc.inventory.WindowService.refresh(this);
+            return;
+        }
         com.github.retrooper.packetevents.protocol.player.ClientVersion version = user.getClientVersion();
         int slots = PlayerInventory.windowSlots(version);
         java.util.List<ItemStack> items = new java.util.ArrayList<ItemStack>(slots);

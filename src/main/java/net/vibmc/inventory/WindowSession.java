@@ -65,6 +65,9 @@ public final class WindowSession {
         }
     }
 
+    /** Sentinel for windows not backed by a block entity position. 0L is a valid packed (0,0,0). */
+    public static final long NO_BLOCK_POSITION = Long.MIN_VALUE;
+
     private final int windowId;
     private final Type type;
     private final Inventory container;
@@ -77,6 +80,10 @@ public final class WindowSession {
         this.container = container;
         this.grid = grid;
         this.blockPosition = blockPosition;
+    }
+
+    public boolean isBlockBacked() {
+        return blockPosition != NO_BLOCK_POSITION;
     }
 
     public int windowId() {

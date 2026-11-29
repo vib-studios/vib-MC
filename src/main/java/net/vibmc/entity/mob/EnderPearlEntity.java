@@ -1,4 +1,5 @@
 package net.vibmc.entity.mob;
+import com.github.retrooper.packetevents.protocol.world.states.defaulttags.BlockTags;
 
 import com.github.retrooper.packetevents.protocol.entity.type.EntityTypes;
 import com.github.retrooper.packetevents.protocol.player.ClientVersion;
@@ -57,20 +58,29 @@ public final class EnderPearlEntity extends Entity {
     }
 
     private void updateVisibility() {
+        if (world == null) return;
+        java.util.Set<UUID> present = new java.util.HashSet<>();
         for (Entity entity : world.getEntities()) {
             if (!(entity instanceof ServerPlayer)) continue;
             ServerPlayer player = (ServerPlayer) entity;
-            boolean shouldSee = player.isInWorld() && player.getWorld() == world
-                    && player.getUser() != null && distanceSq(player) <= VIEW_RADIUS_SQ;
             UUID id = player.getUuid();
-            if (shouldSee && !viewers.contains(id)) {
-                sendSpawn(player.getUser());
+            present.add(id);
+            boolean shouldSee = player.isInWorld() && player.getWorld() == world
+                    && distanceSq(player) <= VIEW_RADIUS_SQ;
+            User user = player.getUser();
+            if (shouldSee && user != null && !viewers.contains(id)) {
+                sendSpawn(user);
                 viewers.add(id);
-            } else if (!shouldSee && viewers.contains(id) && player.getUser() != null) {
-                player.getUser().sendPacket(new WrapperPlayServerDestroyEntities(getEntityId()));
+            } else if (!shouldSee && viewers.contains(id)) {
+                if (user != null) {
+                    user.sendPacket(new WrapperPlayServerDestroyEntities(getEntityId()));
+                }
+                viewers.remove(id);
+            } else if (shouldSee && user == null) {
                 viewers.remove(id);
             }
         }
+        viewers.removeIf(id -> !present.contains(id));
     }
 
     private void sendSpawn(User user) {
@@ -101,23 +111,30 @@ public final class EnderPearlEntity extends Entity {
         updateVisibility();
 
         double dx = x - lastBroadcastX, dy = y - lastBroadcastY, dz = z - lastBroadcastZ;
-        for (ServerPlayer player : viewersAsPlayers()) {
-            player.getUser().sendPacket(new WrapperPlayServerEntityRelativeMove(
-                    getEntityId(), dx, dy, dz, false));
+        if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) > 0.0001) {
+            for (UUID id : new java.util.ArrayList<>(viewers)) {
+                ServerPlayer player = findViewerInWorld(id);
+                if (player == null || player.getUser() == null) {
+                    viewers.remove(id);
+                    continue;
+                }
+                player.getUser().sendPacket(new WrapperPlayServerEntityRelativeMove(
+                        getEntityId(), dx, dy, dz, false));
+            }
+            lastBroadcastX = x;
+            lastBroadcastY = y;
+            lastBroadcastZ = z;
         }
-        lastBroadcastX = x;
-        lastBroadcastY = y;
-        lastBroadcastZ = z;
     }
 
-    private java.util.List<ServerPlayer> viewersAsPlayers() {
-        java.util.List<ServerPlayer> players = new java.util.ArrayList<>();
+    private ServerPlayer findViewerInWorld(UUID id) {
+        if (world == null) return null;
         for (Entity entity : world.getEntities()) {
             if (!(entity instanceof ServerPlayer)) continue;
             ServerPlayer player = (ServerPlayer) entity;
-            if (viewers.contains(player.getUuid()) && player.getUser() != null) players.add(player);
+            if (id.equals(player.getUuid()) && player.isInWorld() && player.getWorld() == world) return player;
         }
-        return players;
+        return null;
     }
 
     private double distanceSq(ServerPlayer player) {
@@ -135,7 +152,7 @@ public final class EnderPearlEntity extends Entity {
             double px = x + dx * fraction, py = y + dy * fraction, pz = z + dz * fraction;
             WrappedBlockState state = world.getBlockAt((int) Math.floor(px), (int) Math.floor(py),
                     (int) Math.floor(pz));
-            if (Blocks.isSolid(state)) return new double[]{px, py, pz};
+            if (blocksMovement(state)) return new double[]{px, py, pz};
         }
         return null;
     }
@@ -144,31 +161,38 @@ public final class EnderPearlEntity extends Entity {
         if (owner == null || !owner.isAlive() || !owner.isInWorld() || owner.getWorld() != world) return;
         int bx = (int) Math.floor(x), bz = (int) Math.floor(z);
         int by = Math.max(1, Math.min(254, (int) Math.floor(y) + 1));
-        while (by < 254 && !(Blocks.isAir(world.getBlockAt(bx, by, bz))
-                && Blocks.isAir(world.getBlockAt(bx, by + 1, bz)))) by++;
+        while (by < 254 && !(Blocks.inTag(world.getBlockAt(bx, by, bz), BlockTags.AIR)
+                && Blocks.inTag(world.getBlockAt(bx, by + 1, bz), BlockTags.AIR))) by++;
         if (by >= 254) return;
         owner.setOnGround(true);
         owner.teleport(bx + 0.5, by, bz + 0.5);
+        owner.hurt(5.0f, net.vibmc.entity.DamageSource.ENDER_PEARL);
         Effects.sound(world, x, y, z, Sounds.ENTITY_ENDERMAN_TELEPORT,
                 SoundCategory.PLAYER, 1.0f, 1.0f);
     }
 
     private void destroy() {
-        if (!alive) return;
+        if (!alive && viewers.isEmpty()) return;
         alive = false;
-        for (Entity entity : world.getEntities()) {
-            if (!(entity instanceof ServerPlayer)) continue;
-            ServerPlayer player = (ServerPlayer) entity;
-            if (viewers.contains(player.getUuid()) && player.getUser() != null) {
-                player.getUser().sendPacket(new WrapperPlayServerDestroyEntities(getEntityId()));
+        if (world != null) {
+            for (UUID id : new java.util.ArrayList<>(viewers)) {
+                ServerPlayer player = findViewerInWorld(id);
+                if (player != null && player.getUser() != null) {
+                    player.getUser().sendPacket(new WrapperPlayServerDestroyEntities(getEntityId()));
+                }
             }
+            world.removeEntity(this);
         }
         viewers.clear();
-        world.removeEntity(this);
     }
 
     @Override
     protected void onDeath() {
         destroy();
     }
+
+    private static boolean blocksMovement(WrappedBlockState state) {
+        return state != null && state.getType() != null && state.getType().isBlocking();
+    }
+
 }

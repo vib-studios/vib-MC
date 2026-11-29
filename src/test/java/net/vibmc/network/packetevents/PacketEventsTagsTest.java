@@ -1,4 +1,5 @@
 package net.vibmc.network.packetevents;
+import com.github.retrooper.packetevents.protocol.world.states.defaulttags.BlockTags;
 
 import com.github.retrooper.packetevents.protocol.player.ClientVersion;
 import com.github.retrooper.packetevents.resources.ResourceLocation;
@@ -107,6 +108,22 @@ class PacketEventsTagsTest {
         Map<ResourceLocation,List<WrapperPlayServerTags.Tag>> oldRegistries=PacketEventsTags.tagMap(
                 previous,java.util.Collections.emptySet());
         assertNull(oldRegistries.get(new ResourceLocation("minecraft:block_transformer")));
+    }
+
+    @Test
+    void blockTransformerTagsSurviveMissingRegistry(){
+        // 26.3 configuration freeze still needs these holder sets when the split registry
+        // is unavailable; in that case they are emitted with empty values.
+        Map<ResourceLocation,List<WrapperPlayServerTags.Tag>> registries=new java.util.LinkedHashMap<>();
+        PacketEventsTags.addBlockTransformerTags(registries,null);
+        List<WrapperPlayServerTags.Tag> transformers=registries.get(
+                new ResourceLocation("minecraft:block_transformer"));
+        assertNotNull(transformers);
+        for(String name:new String[]{"axe","hoe","shovel"}){
+            WrapperPlayServerTags.Tag tag=find(transformers,"minecraft:"+name);
+            assertNotNull(tag,name);
+            assertTrue(tag.getValues().isEmpty(),name+" must be present but empty without a registry");
+        }
     }
 
     @Test

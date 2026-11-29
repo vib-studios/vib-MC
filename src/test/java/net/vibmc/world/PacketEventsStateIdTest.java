@@ -18,12 +18,12 @@ class PacketEventsStateIdTest {
     void legacyStateIdsAreSelected() {
         com.github.retrooper.packetevents.protocol.player.ClientVersion legacy=
                 com.github.retrooper.packetevents.protocol.player.ClientVersion.V_1_12_2;
-        assertEquals(0, PacketEventsStateMappings.id(Blocks.AIR, legacy));
-        assertEquals(16, PacketEventsStateMappings.id(Blocks.STONE, legacy));
-        assertEquals(121 << 4, PacketEventsStateMappings.id(Blocks.END_STONE, legacy));
-        assertEquals(2 << 4, PacketEventsStateMappings.id(Blocks.GRASS, legacy));
-        assertEquals(58 << 4, PacketEventsStateMappings.id(Blocks.CRAFTING_TABLE, legacy));
-        assertEquals(61 << 4, PacketEventsStateMappings.id(Blocks.FURNACE, legacy));
+        assertEquals(0, PacketEventsStateMappings.id(Blocks.state("air"), legacy));
+        assertEquals(16, PacketEventsStateMappings.id(Blocks.state("stone"), legacy));
+        assertEquals(121 << 4, PacketEventsStateMappings.id(Blocks.state("end_stone"), legacy));
+        assertEquals(2 << 4, PacketEventsStateMappings.id(Blocks.state("grass_block"), legacy));
+        assertEquals(58 << 4, PacketEventsStateMappings.id(Blocks.state("crafting_table"), legacy));
+        assertEquals(61 << 4, PacketEventsStateMappings.id(Blocks.state("furnace"), legacy));
     }
 
     @Test
@@ -43,15 +43,15 @@ class PacketEventsStateIdTest {
         assertEquals(3372, com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState
                 .getDefaultState(ClientVersion.V_1_14_4,
                         com.github.retrooper.packetevents.protocol.world.states.type.StateTypes.FURNACE).getGlobalId());
-        assertEquals(9,PacketEventsStateMappings.id(Blocks.GRASS,ClientVersion.V_1_13));
-        assertEquals(3050,PacketEventsStateMappings.id(Blocks.CRAFTING_TABLE,ClientVersion.V_1_13));
+        assertEquals(9,PacketEventsStateMappings.id(Blocks.state("grass_block"),ClientVersion.V_1_13));
+        assertEquals(3050,PacketEventsStateMappings.id(Blocks.state("crafting_table"),ClientVersion.V_1_13));
         assertEquals(58 << 4,
-                PacketEventsStateMappings.id(Blocks.CRAFTING_TABLE,ClientVersion.V_1_12_2));
+                PacketEventsStateMappings.id(Blocks.state("crafting_table"),ClientVersion.V_1_12_2));
     }
 
     @Test
     void upperDoorHalvesSurviveLegacyAndModernMapping() {
-        WrappedBlockState upper = Blocks.DOOR.clone();
+        WrappedBlockState upper = Blocks.state("oak_door").clone();
         upper.setHalf(Half.UPPER);
         upper.setHinge(Hinge.RIGHT);
 
@@ -71,7 +71,7 @@ class PacketEventsStateIdTest {
 
     @Test
     void modernWallConnectionsAreDroppedWithoutLosingTheBlockType() {
-        WrappedBlockState wall = Blocks.COBBLESTONE_WALL.clone();
+        WrappedBlockState wall = Blocks.state("cobblestone_wall").clone();
         wall.setWest(com.github.retrooper.packetevents.protocol.world.states.enums.West.LOW);
 
         WrappedBlockState legacy = PacketEventsStateMappings.state(wall, ClientVersion.V_1_12_2);
@@ -92,8 +92,8 @@ class PacketEventsStateIdTest {
         assertEquals((171<<4)|3,PacketEventsStateMappings.id(lightBlue,ClientVersion.V_1_12_1));
         assertEquals(6826,PacketEventsStateMappings.id(lightBlue,ClientVersion.V_1_13));
         assertEquals(7333,PacketEventsStateMappings.id(lightBlue,ClientVersion.V_1_14_4));
-        assertEquals(34,PacketEventsStateMappings.id(Blocks.WATER,ClientVersion.V_1_13));
-        assertEquals(34,PacketEventsStateMappings.id(Blocks.WATER,ClientVersion.V_1_16_2));
+        assertEquals(34,PacketEventsStateMappings.id(Blocks.state("water"),ClientVersion.V_1_13));
+        assertEquals(34,PacketEventsStateMappings.id(Blocks.state("water"),ClientVersion.V_1_16_2));
         com.github.retrooper.packetevents.protocol.world.states.type.StateType planks=
                 com.github.retrooper.packetevents.protocol.item.type.ItemTypes.DARK_OAK_PLANKS.getPlacedType();
         assertEquals((5<<4)|5,planks.createBlockState(ClientVersion.V_1_12_2).getGlobalId());

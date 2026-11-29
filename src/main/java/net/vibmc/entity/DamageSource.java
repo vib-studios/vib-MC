@@ -9,6 +9,7 @@ import com.github.retrooper.packetevents.protocol.sound.Sounds;
  */
 public enum DamageSource {
     FALL("%s fell from a high place", Sounds.ENTITY_PLAYER_BIG_FALL, true, true),
+    ENDER_PEARL("%s hit the ground too hard", Sounds.ENTITY_PLAYER_HURT, false, true),
     VOID("%s fell out of the world", null, false, false),
     DROWNING("%s drowned", Sounds.ENTITY_PLAYER_HURT_DROWN, false, false),
     SUFFOCATION("%s suffocated in a wall", Sounds.ENTITY_PLAYER_HURT, false, false),

@@ -1,4 +1,7 @@
 package net.vibmc.entity.mob;
+import com.github.retrooper.packetevents.protocol.world.states.defaulttags.BlockTags;
+import com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState;
+import net.vibmc.world.Blocks;
 
 import com.github.retrooper.packetevents.protocol.entity.data.EntityData;
 import com.github.retrooper.packetevents.protocol.entity.data.EntityDataTypes;
@@ -29,7 +32,7 @@ public final class ItemEntity extends Entity {
     private static final int PICKUP_DELAY = 10;
     private static final int MAX_LIFETIME = 6000;
 
-    private final ItemStack stack;
+    private ItemStack stack;
     private final UUID owner;
     private final Set<UUID> viewers = new HashSet<>();
     private Vector3d velocity;
@@ -52,6 +55,7 @@ public final class ItemEntity extends Entity {
     public ItemStack stack() { return stack.copy(); }
     public UUID owner() { return owner; }
     public int age() { return age; }
+    public void setVelocity(double x, double y, double z) { this.velocity = new Vector3d(x, y, z); }
 
     /** Restores the remaining lifetime of a drop loaded from entity storage. */
     public void restoreAge(int savedAge) {
@@ -108,7 +112,7 @@ public final class ItemEntity extends Entity {
             velocity = new Vector3d(velocity.x, Math.max(-0.4, velocity.y - 0.04), velocity.z);
             double nx = x + velocity.x, ny = y + velocity.y, nz = z + velocity.z;
             int floorY = (int) Math.floor(ny);
-            if (net.vibmc.world.Blocks.isSolid(world.getBlockAt((int) Math.floor(nx), floorY,
+            if (blocksMovement(world.getBlockAt((int) Math.floor(nx), floorY,
                     (int) Math.floor(nz)))) {
                 ny = floorY + 1.0 + 0.1;
                 velocity = new Vector3d(velocity.x, 0, velocity.z);
@@ -127,18 +131,35 @@ public final class ItemEntity extends Entity {
             double dx = player.getX() - x, dy = player.getY() + 0.8 - y, dz = player.getZ() - z;
             if (dx * dx + dy * dy + dz * dz > 2.25) continue;
             if (owner != null && age < 40 && !owner.equals(player.getUuid())) continue;
-            if (player.getInventory().addItem(stack()) > 0) continue;
+            ItemStack pickup = stack();
+            int leftover = player.getInventory().addItem(pickup);
+            if (leftover == pickup.getAmount()) continue;
             player.sendInventory();
             Effects.sound(world, x, y, z, Sounds.ENTITY_ITEM_PICKUP, SoundCategory.PLAYER,
                     0.4f, 1.0f);
-            destroy();
-            return;
+            if (leftover > 0) {
+                stack.setAmount(leftover);
+                broadcastMetadata();
+            } else {
+                destroy();
+                return;
+            }
         }
     }
 
     private java.util.List<EntityData<?>> metadata(ClientVersion version) {
         return java.util.Collections.singletonList(new EntityData<>(itemStackIndex(version),
                 EntityDataTypes.ITEMSTACK, net.vibmc.inventory.ClientItems.sanitize(stack, version)));
+    }
+
+    private void broadcastMetadata() {
+        for (Entity entity : world.getEntities()) {
+            if (!(entity instanceof ServerPlayer)) continue;
+            ServerPlayer player = (ServerPlayer) entity;
+            if (!viewers.contains(player.getUuid()) || player.getUser() == null) continue;
+            ClientVersion version = player.getUser().getClientVersion();
+            player.getUser().sendPacket(new WrapperPlayServerEntityMetadata(getEntityId(), metadata(version)));
+        }
     }
 
     /** Item entities extend Entity directly, so their stack index follows the base layout. */
@@ -183,4 +204,9 @@ public final class ItemEntity extends Entity {
     protected void onDeath() {
         destroy();
     }
+
+    private static boolean blocksMovement(WrappedBlockState state) {
+        return state != null && state.getType() != null && state.getType().isBlocking();
+    }
+
 }

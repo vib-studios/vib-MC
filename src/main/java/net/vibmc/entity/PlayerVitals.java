@@ -1,4 +1,5 @@
 package net.vibmc.entity;
+import com.github.retrooper.packetevents.protocol.world.states.defaulttags.BlockTags;
 
 import com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState;
 import net.vibmc.player.GameMode;
@@ -68,7 +69,7 @@ final class PlayerVitals {
     /** Air drains while the head is submerged and refills the moment it is not. */
     private void tickAir(boolean vulnerable) {
         World world = player.getWorld();
-        boolean submerged = Blocks.isWater(blockAt(world, player.getX(), player.getY() + 1.62, player.getZ()));
+        boolean submerged = Blocks.isNamed(blockAt(world, player.getX(), player.getY() + 1.62, player.getZ()), "water");
         if (submerged && vulnerable) {
             if (fireTicks > 0) setOnFire(0);
             if (airSupply > 0) {
@@ -90,7 +91,7 @@ final class PlayerVitals {
     /** A solid block occupying the head is a wall the player is standing inside. */
     private void tickSuffocation() {
         World world = player.getWorld();
-        if (!Blocks.isSolid(blockAt(world, player.getX(), player.getY() + 1.62, player.getZ()))) {
+        if (!blocksMovement(blockAt(world, player.getX(), player.getY() + 1.62, player.getZ()))) {
             suffocateTimer = 0;
             return;
         }
@@ -110,10 +111,10 @@ final class PlayerVitals {
                 for (double dy = 0.0; dy <= 1.6; dy += 0.8) {
                     WrappedBlockState touched = blockAt(world, player.getX() + dx,
                             player.getY() + dy, player.getZ() + dz);
-                    if (Blocks.isLava(touched)) { source = DamageSource.LAVA; amount = 4.0f; }
-                    else if (Blocks.isFire(touched) && source != DamageSource.LAVA) {
+                    if (Blocks.isNamed(touched, "lava")) { source = DamageSource.LAVA; amount = 4.0f; }
+                    else if (Blocks.inTag(touched, BlockTags.FIRE) && source != DamageSource.LAVA) {
                         source = DamageSource.FIRE; amount = 1.0f;
-                    } else if (Blocks.isCactus(touched) && source == null) {
+                    } else if (Blocks.isNamed(touched, "cactus") && source == null) {
                         source = DamageSource.CACTUS; amount = 1.0f;
                     }
                 }
@@ -184,4 +185,9 @@ final class PlayerVitals {
     private static WrappedBlockState blockAt(World world, double x, double y, double z) {
         return world.getBlockAt((int) Math.floor(x), (int) Math.floor(y), (int) Math.floor(z));
     }
+
+    private static boolean blocksMovement(WrappedBlockState state) {
+        return state != null && state.getType() != null && state.getType().isBlocking();
+    }
+
 }

@@ -453,14 +453,18 @@ public final class RegistryDataCodec {
             NBT encoded = DimensionType.CODEC.encode(wrapper, value);
             if (encoded instanceof NBTCompound) {
                 NBTCompound compound = (NBTCompound) encoded;
-                // Force classic 256 height for all dimensions to match WorldChunk (0..255).
-                // PE overworld is -64/384 for 1.18+, but our world is 256 high, so override.
                 ServerVersion sv = wrapper.getServerVersion();
                 if (sv.isNewerThanOrEquals(ServerVersion.V_1_17)) {
-                    compound.setTag("min_y", new NBTInt(0));
-                    compound.setTag("height", new NBTInt(256));
+                    int minY = value.getMinY();
+                    int height = value.getHeight();
+                    if (height <= 0) height = 256;
+                    if (height % 16 != 0) height = ((height / 16) + 1) * 16;
+                    compound.setTag("min_y", new NBTInt(minY));
+                    compound.setTag("height", new NBTInt(height));
+                    compound.setTag("logical_height", new NBTInt(Math.max(0, Math.min(height, value.getLogicalHeight()))));
+                } else {
+                    compound.setTag("logical_height", new NBTInt(Math.max(0, value.getLogicalHeight())));
                 }
-                compound.setTag("logical_height", new NBTInt(256));
                 return compound;
             }
             return encoded;
@@ -529,9 +533,12 @@ public final class RegistryDataCodec {
             if (serverVersion.isNewerThanOrEquals(ServerVersion.V_1_16_2)) {
                 compound.setTag("coordinate_scale", new NBTDouble(value.getCoordinateScale()));
                 if (serverVersion.isNewerThanOrEquals(ServerVersion.V_1_17)) {
-                    // Classic height: keep 0..256 for all dims, not -64/384
-                    compound.setTag("min_y", new NBTInt(0));
-                    compound.setTag("height", new NBTInt(256));
+                    int minY = value.getMinY();
+                    int height = value.getHeight();
+                    if (height <= 0) height = 256;
+                    if (height % 16 != 0) height = ((height / 16) + 1) * 16;
+                    compound.setTag("min_y", new NBTInt(minY));
+                    compound.setTag("height", new NBTInt(height));
                     if (serverVersion.isNewerThanOrEquals(ServerVersion.V_1_19)) {
                         compound.setTag("monster_spawn_light_level", value.getMonsterSpawnLightLevel());
                         compound.setTag("monster_spawn_block_light_limit", new NBTInt(value.getMonsterSpawnBlockLightLimit()));
@@ -542,7 +549,13 @@ public final class RegistryDataCodec {
             }
             compound.setTag("has_skylight", new NBTByte(value.hasSkyLight()));
             compound.setTag("has_ceiling", new NBTByte(value.hasCeiling()));
-            compound.setTag("logical_height", new NBTInt(256));
+            int logicalHeight = Math.max(0, value.getLogicalHeight());
+            if (serverVersion.isNewerThanOrEquals(ServerVersion.V_1_17)) {
+                int height = value.getHeight() <= 0 ? 256 : value.getHeight();
+                if (height % 16 != 0) height = ((height / 16) + 1) * 16;
+                logicalHeight = Math.min(logicalHeight, height);
+            }
+            compound.setTag("logical_height", new NBTInt(logicalHeight));
             if (serverVersion.isNewerThanOrEquals(ServerVersion.V_1_18_2)) {
                 compound.set("infiniburn", value.getInfiniburn(), TagKey.CODEC, wrapper);
             } else {

@@ -1,6 +1,7 @@
 package net.vibmc.command;
 
 import net.vibmc.command.commands.*;
+import net.vibmc.network.JsonText;
 import net.vibmc.permission.PermissionManager;
 import net.vibmc.server.VibMC;
 
@@ -22,6 +23,8 @@ public final class CommandManager {
 
     private void registerDefaults() {
         register(new HelpCommand());
+        register(new VersionCommand());
+        register(new MeCommand());
         register(new TeleportCommand());
         register(new GamemodeCommand());
         register(new TimeCommand());
@@ -57,26 +60,36 @@ public final class CommandManager {
     public boolean execute(CommandSender sender, String input) {
         if (input == null || input.trim().isEmpty()) return false;
 
-        String[] parts = input.trim().split("\\s+");
-        String commandName = parts[0].toLowerCase(Locale.ROOT);
-        if (commandName.startsWith("/")) {
-            commandName = commandName.substring(1);
+        String trimmed = input.trim();
+        int split = -1;
+        for (int i = 0; i < trimmed.length(); i++) {
+            if (Character.isWhitespace(trimmed.charAt(i))) { split = i; break; }
         }
-        String[] args = new String[parts.length - 1];
-        System.arraycopy(parts, 1, args, 0, args.length);
-
+        String commandName = (split < 0 ? trimmed : trimmed.substring(0, split)).toLowerCase(Locale.ROOT);
+        if (commandName.startsWith("/")) commandName = commandName.substring(1);
         Command command = commands.get(commandName);
         if (command == null) {
-            sender.sendMessage("{\"text\":\"§cUnknown command. Use /help for a list of commands.\"}");
+            sender.sendMessage(JsonText.component("§cUnknown command. Use /help for a list of commands."));
             return false;
         }
+        String argTail = split < 0 ? "" : trimmed.substring(split).trim();
+        String[] args;
+        if (argTail.isEmpty()) args = new String[0];
+        else if (command.wantsRawArgs()) args = new String[]{argTail};
+        else args = argTail.split("\\s+");
 
         if (!canExecute(sender, command)) {
-            sender.sendMessage("{\"text\":\"§cYou don't have permission to use this command.\"}");
+            sender.sendMessage(JsonText.component("§cYou don't have permission to use this command."));
             return false;
         }
 
-        return command.execute(sender, args);
+        try {
+            return command.execute(sender, args, argTail);
+        } catch (RuntimeException e) {
+            VibMC.getInstance().getLogger().warn("Command /%s failed for %s: %s", commandName, sender.getName(), e);
+            sender.sendMessage(JsonText.component("§cAn internal error occurred while executing this command."));
+            return false;
+        }
     }
 
     public void startConsole() {
@@ -106,14 +119,15 @@ public final class CommandManager {
         if (sender == null || command == null) {
             return false;
         }
-        if (!sender.isPlayer() || command.getPermission() == null || command.getPermission().isEmpty()) {
+        String permission = command.getPermission();
+        if (!sender.isPlayer() || permission == null || permission.isEmpty()) {
             return true;
         }
         if (VibMC.getInstance().getOperatorManager().isOperator(sender.getPlayer().getUuid())) {
             return true;
         }
         PermissionManager permissionManager = VibMC.getInstance().getPluginManager().getPermissionManager();
-        return permissionManager.hasPermission(sender.getPlayer(), command.getPermission());
+        return permissionManager.hasPermission(sender.getPlayer(), permission);
     }
 
     public Command getCommand(String name) {

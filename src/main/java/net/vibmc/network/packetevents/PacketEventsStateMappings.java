@@ -30,12 +30,12 @@ public final class PacketEventsStateMappings {
     private PacketEventsStateMappings() {}
 
     public static int id(WrappedBlockState source, ClientVersion version) {
-        WrappedBlockState mapped = state(source, version);
-        int result = mapped.getGlobalId();
-
         long key = ((long) version.getProtocolVersion() << 32) | (source == null ? 0 : source.getGlobalId());
         Integer cached = IDS.get(key);
         if (cached != null) return cached;
+
+        WrappedBlockState mapped = state(source, version);
+        int result = mapped.getGlobalId();
 
         // PacketEvents 2.13 groups 1.13/1.13.1 with 1.13.2. Use ViaVersion blockstate mapping
         // (mappings-1.13to1.13.2.nbt) to invert 1.13.2 -> 1.13 correctly, replacing the previous
