@@ -127,33 +127,6 @@ public final class InventoryCodec {
         return item;
     }
 
-    /** Reads the pre-InventoryCodec stack layout: int amount/damage and an optional NBT payload. */
-    public static ItemStack readLegacyStack(DataInput input) throws IOException {
-        if (!input.readBoolean()) return ItemStack.EMPTY;
-        String name = readString(input);
-        ItemType type = ItemTypes.getByName(name);
-        if (type == null || type == ItemTypes.AIR) throw new IOException("unknown item type " + name);
-        int amount = input.readInt();
-        int damage = input.readInt();
-        if (amount <= 0 || amount > 127) throw new IOException("invalid item amount");
-        NBTCompound tag = null;
-        if (input.readBoolean()) {
-            int length = input.readInt();
-            if (length < 0 || length > MAX_NBT_BYTES) throw new IOException("invalid item NBT length");
-            byte[] payload = new byte[length];
-            input.readFully(payload);
-            try (DataInputStream nbtInput = new DataInputStream(new ByteArrayInputStream(payload))) {
-                NBT decoded = DefaultNBTSerializer.INSTANCE.deserializeTag(NBTLimiter.noop(), nbtInput, true);
-                if (!(decoded instanceof NBTCompound)) throw new IOException("item tag is not a compound");
-                tag = (NBTCompound) decoded;
-            }
-        }
-        ItemStack item = ItemStack.builder().type(type).amount(amount)
-                .version(ClientVersion.V_1_12_2).nbt(tag).build();
-        item.setDamageValue(damage);
-        return item;
-    }
-
     public static void writeString(DataOutput output, String value) throws IOException {
         byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
         if (bytes.length > MAX_NAME_BYTES) throw new IOException("string is too long");

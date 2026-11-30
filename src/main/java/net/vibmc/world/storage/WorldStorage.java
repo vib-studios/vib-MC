@@ -47,11 +47,9 @@ import java.util.zip.GZIPOutputStream;
  */
 public class WorldStorage {
     private static final int LEVEL_MAGIC = 0x56424C56;  // "VBLV"
-    private static final int LEVEL_VERSION_BASE = 2;
     private static final int CONTAINER_MAGIC = 0x56424354;  // "VBCT"
-    private static final int CONTAINER_VERSION_LEGACY = 1;
-    /** Version 2 is the shared InventoryCodec layout: chests, furnaces and workbenches. */
-    private static final int CONTAINER_VERSION = 2;
+    /** Version 1 is the shared InventoryCodec layout: chests, furnaces and workbenches. */
+    private static final int CONTAINER_VERSION = InventoryCodec.VERSION;
     private static final int ENTITY_MAGIC = 0x5642454E;  // "VBEN"
     /** Version 2 uses the shared InventoryCodec stack format for dropped items. */
     private static final int ENTITY_VERSION = 2;
@@ -67,7 +65,6 @@ public class WorldStorage {
     private static final int CHUNK_MAGIC = 0x5642434B;  // "VBCK"
     /** Version 3 stores states in the latest PacketEvents registry, 0..255. Version 4 stores -64..319. */
     private static final int FORMAT_VERSION = 4;
-    private static final int CHUNK_VERSION_BASE = 2;
     private static final int CHUNK_VERSION_LEGACY_256 = 3;
 
     /** 16 x 16 x 384, matching WorldChunk's block array for -64..319. */
@@ -120,8 +117,7 @@ public class WorldStorage {
                 throw new IOException("not a vib-MC level.dat (magic " + Integer.toHexString(magic) + ")");
             }
             int version = in.readInt();
-            if (version != FORMAT_VERSION && version != CHUNK_VERSION_LEGACY_256
-                    && version != LEVEL_VERSION_BASE) {
+            if (version != FORMAT_VERSION && version != CHUNK_VERSION_LEGACY_256) {
                 throw new IOException("unsupported level.dat version " + version);
             }
             long seed = in.readLong();
@@ -141,22 +137,21 @@ public class WorldStorage {
 
     public void writeLevel(LevelData level) throws IOException {
         prepare();
-        Path tmp = null;
+        Path tmp = Files.createTempFile(worldDir, "level.dat-", ".tmp");
+        try (DataOutputStream out = new DataOutputStream(
+                new BufferedOutputStream(Files.newOutputStream(tmp)))) {
+            out.writeInt(LEVEL_MAGIC);
+            out.writeInt(FORMAT_VERSION);
+            out.writeLong(level.seed());
+            out.writeLong(level.worldTime());
+            out.writeLong(level.timeOfDay());
+            writeBoundedString(out, level.weather(), MAX_WEATHER_BYTES, "weather");
+        }
         try {
-            tmp = Files.createTempFile(worldDir, "level.dat-", ".tmp");
-            try (DataOutputStream out = new DataOutputStream(
-                    new BufferedOutputStream(Files.newOutputStream(tmp)))) {
-                out.writeInt(LEVEL_MAGIC);
-                out.writeInt(FORMAT_VERSION);
-                out.writeLong(level.seed());
-                out.writeLong(level.worldTime());
-                out.writeLong(level.timeOfDay());
-                writeBoundedString(out, level.weather(), MAX_WEATHER_BYTES, "weather");
-            }
             beforeMove(tmp, levelFile);
             moveIntoPlace(tmp, levelFile);
         } finally {
-            if (tmp != null) Files.deleteIfExists(tmp);
+            Files.deleteIfExists(tmp);
         }
     }
 
@@ -195,28 +190,14 @@ public class WorldStorage {
         java.util.Map<Long, net.vibmc.crafting.CraftingGrid> tables = entities.allCraftingTables();
         Path target = worldDir.resolve("containers.dat");
         if (chests.isEmpty() && furnaces.isEmpty() && tables.isEmpty()) {
-            if (Files.exists(target)) {
-                writeContainerSnapshot(target, java.util.Collections.<Long, net.vibmc.inventory.Inventory>emptyMap(),
-                        java.util.Collections.<Long, net.vibmc.world.Furnace>emptyMap(),
-                        java.util.Collections.<Long, net.vibmc.crafting.CraftingGrid>emptyMap());
-            }
+            Files.deleteIfExists(target);
             return;
         }
-        writeContainerSnapshot(target, chests, furnaces, tables);
-    }
-
-    private void writeContainerSnapshot(Path target,
-                                        java.util.Map<Long, net.vibmc.inventory.Inventory> chests,
-                                        java.util.Map<Long, net.vibmc.world.Furnace> furnaces,
-                                        java.util.Map<Long, net.vibmc.crafting.CraftingGrid> tables)
-            throws IOException {
-        Path temporary = null;
+        Path temporary = Files.createTempFile(worldDir, "containers.dat-", ".tmp");
         try {
-            temporary = Files.createTempFile(worldDir, "containers.dat-", ".tmp");
             try (DataOutputStream output = new DataOutputStream(new BufferedOutputStream(
                     new GZIPOutputStream(Files.newOutputStream(temporary))))) {
-                output.writeInt(CONTAINER_MAGIC);
-                output.writeInt(CONTAINER_VERSION);
+                InventoryCodec.writeHeader(output, CONTAINER_MAGIC);
                 output.writeInt(chests.size());
                 for (java.util.Map.Entry<Long, net.vibmc.inventory.Inventory> entry : chests.entrySet()) {
                     output.writeLong(entry.getKey());
@@ -240,7 +221,7 @@ public class WorldStorage {
             beforeMove(temporary, target);
             moveIntoPlace(temporary, target);
         } finally {
-            if (temporary != null) Files.deleteIfExists(temporary);
+            Files.deleteIfExists(temporary);
         }
     }
 
@@ -275,12 +256,8 @@ public class WorldStorage {
     }
 
     private ParsedContainers parseContainers(DataInputStream input) throws IOException {
-        int magic = input.readInt();
-        int version = input.readInt();
-        if (magic != CONTAINER_MAGIC) throw new IOException("unsupported container version");
-        if (version == CONTAINER_VERSION_LEGACY) return parseLegacyContainers(input);
-        if (version != CONTAINER_VERSION) {
-            throw new IOException("unsupported container version " + version);
+        if (!InventoryCodec.readHeader(input, CONTAINER_MAGIC)) {
+            throw new IOException("unsupported container version");
         }
         ParsedContainers parsed = new ParsedContainers();
         int chestCount = readCount(input, MAX_CONTAINERS, "container");
@@ -318,39 +295,6 @@ public class WorldStorage {
         }
         if (input.read() != -1) throw new IOException("trailing bytes in container data");
         return parsed;
-    }
-
-    private ParsedContainers parseLegacyContainers(DataInputStream input) throws IOException {
-        ParsedContainers parsed = new ParsedContainers();
-        int chestCount = readCount(input, MAX_CONTAINERS, "container");
-        for (int index = 0; index < chestCount; index++) {
-            long position = input.readLong();
-            ItemStack[] slots = readLegacySlots(input);
-            if (slots.length < 1) throw new IOException("invalid container slot count " + slots.length);
-            parsed.chests.add(new ParsedChest(position, slots));
-        }
-        int furnaceCount = readCount(input, MAX_CONTAINERS, "furnace");
-        for (int index = 0; index < furnaceCount; index++) {
-            long position = input.readLong();
-            ItemStack[] slots = readLegacySlots(input);
-            if (slots.length != 3) throw new IOException("invalid container slot count " + slots.length);
-            int burnTime = input.readInt();
-            int burnTimeTotal = input.readInt();
-            int cookTime = input.readInt();
-            if (burnTime < 0 || burnTimeTotal < 0 || cookTime < 0) {
-                throw new IOException("invalid furnace times");
-            }
-            parsed.furnaces.add(new ParsedFurnace(position, slots, burnTime, burnTimeTotal, cookTime));
-        }
-        if (input.read() != -1) throw new IOException("trailing bytes in container data");
-        return parsed;
-    }
-
-    private static ItemStack[] readLegacySlots(DataInputStream input) throws IOException {
-        int count = readCount(input, MAX_CONTAINER_SLOTS, "container slot");
-        ItemStack[] slots = new ItemStack[count];
-        for (int index = 0; index < count; index++) slots[index] = InventoryCodec.readLegacyStack(input);
-        return slots;
     }
 
     private static void applyContainers(net.vibmc.world.BlockEntities entities, ParsedContainers parsed) {
@@ -508,12 +452,11 @@ public class WorldStorage {
         }
         Path target = worldDir.resolve("entities.dat");
         if (saved.isEmpty()) {
-            if (Files.exists(target)) writeEmptyEntitySnapshot(target);
+            Files.deleteIfExists(target);
             return 0;
         }
-        Path temporary = null;
+        Path temporary = Files.createTempFile(worldDir, "entities.dat-", ".tmp");
         try {
-            temporary = Files.createTempFile(worldDir, "entities.dat-", ".tmp");
             try (DataOutputStream output = new DataOutputStream(new BufferedOutputStream(
                     new GZIPOutputStream(Files.newOutputStream(temporary))))) {
                 output.writeInt(ENTITY_MAGIC);
@@ -546,26 +489,9 @@ public class WorldStorage {
             beforeMove(temporary, target);
             moveIntoPlace(temporary, target);
         } finally {
-            if (temporary != null) Files.deleteIfExists(temporary);
+            Files.deleteIfExists(temporary);
         }
         return saved.size();
-    }
-
-    private void writeEmptyEntitySnapshot(Path target) throws IOException {
-        Path temporary = null;
-        try {
-            temporary = Files.createTempFile(worldDir, "entities.dat-", ".tmp");
-            try (DataOutputStream output = new DataOutputStream(new BufferedOutputStream(
-                    new GZIPOutputStream(Files.newOutputStream(temporary))))) {
-                output.writeInt(ENTITY_MAGIC);
-                output.writeInt(ENTITY_VERSION);
-                output.writeInt(0);
-            }
-            beforeMove(temporary, target);
-            moveIntoPlace(temporary, target);
-        } finally {
-            if (temporary != null) Files.deleteIfExists(temporary);
-        }
     }
 
     /** Rebuilds saved entities against a world. The caller registers them with the mob manager. */
@@ -700,9 +626,6 @@ public class WorldStorage {
                 || message.contains("invalid container count")
                 || message.contains("invalid furnace count")
                 || message.contains("invalid crafting table count")
-                || message.contains("unknown item type")
-                || message.contains("invalid item amount")
-                || message.contains("invalid item NBT length")
                 || message.contains("size limit")
                 || message.contains("is too long");
     }
@@ -745,8 +668,7 @@ public class WorldStorage {
                 throw ex;
             }
             int version = in.readInt();
-            boolean legacy256 = version == CHUNK_VERSION_LEGACY_256 || version == CHUNK_VERSION_BASE;
-            if (version != FORMAT_VERSION && !legacy256) {
+            if (version != FORMAT_VERSION && version != CHUNK_VERSION_LEGACY_256) {
                 IOException ex = new IOException("unsupported chunk version " + version);
                 quarantineCorruptChunk(path, chunkX, chunkZ, ex);
                 throw ex;
@@ -760,7 +682,7 @@ public class WorldStorage {
                 throw ex;
             }
             int storedCount;
-            if (legacy256) {
+            if (version == CHUNK_VERSION_LEGACY_256) {
                 storedCount = LEGACY_BLOCKS_PER_CHUNK;
             } else {
                 storedCount = in.readInt();
@@ -784,7 +706,7 @@ public class WorldStorage {
                     quarantineCorruptChunk(path, chunkX, chunkZ, ex);
                     throw ex;
                 }
-                if (legacy256) {
+                if (version == CHUNK_VERSION_LEGACY_256) {
                     // Legacy layout was y=0..255 in 16*16*256. Map into -64..319 at same Y.
                     int y = i / 256;
                     int rem = i % 256;
@@ -866,9 +788,8 @@ public class WorldStorage {
         }
         prepare();
         Path dest = chunkPath(chunkX, chunkZ);
-        Path tmp = null;
+        Path tmp = Files.createTempFile(dest.getParent(), dest.getFileName().toString() + "-", ".tmp");
         try {
-            tmp = Files.createTempFile(dest.getParent(), dest.getFileName().toString() + "-", ".tmp");
             try (OutputStream raw = Files.newOutputStream(tmp);
                  DataOutputStream out = new DataOutputStream(
                          new BufferedOutputStream(new GZIPOutputStream(raw)))) {
@@ -887,7 +808,7 @@ public class WorldStorage {
             beforeMove(tmp, dest);
             moveIntoPlace(tmp, dest);
         } finally {
-            if (tmp != null) Files.deleteIfExists(tmp);
+            Files.deleteIfExists(tmp);
         }
     }
 

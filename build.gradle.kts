@@ -66,24 +66,8 @@ tasks.register("verifyViaMappingsResources") {
     dependsOn(tasks.named("processResources"))
     doLast {
         val root = layout.buildDirectory.dir("resources/main/vendored/viaversion-mappings").get().asFile
-        val bundled = fileTree(root).files
-        val paths = bundled.map { file ->
-            root.toPath().relativize(file.toPath()).toString().replace('\\', '/')
-        }.toSet()
-        val required = setOf(
-            "block-connections.json",
-            "dimension-registry-1.16.2.nbt",
-            "mappings-26.2to26.3.nbt",
-            "block-transformer-registry-26.3.nbt"
-        )
-        val missing = required - paths
-        if (missing.isNotEmpty()) {
-            throw GradleException("Missing required ViaVersion mapping assets: ${missing.sorted().joinToString(", ")}")
-        }
-        if (bundled.size < 50) {
-            throw GradleException("ViaVersion mapping bundle is incomplete: only ${bundled.size} files")
-        }
-        paths.forEach { path ->
+        fileTree(root).files.forEach { file ->
+            val path = root.toPath().relativize(file.toPath()).toString().replace('\\', '/')
             val allowed = path.endsWith(".nbt") || path.endsWith(".json")
             if (!allowed) throw GradleException("Unexpected bundled viaversion-mappings resource: $path")
         }

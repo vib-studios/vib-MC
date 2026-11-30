@@ -1516,9 +1516,11 @@ public final class VanillaFeatureRegistry {
         return new int[]{0, 0, 0};
     }
 
-    /** Reads through the same neighbour-resolving path used by placement predicates. */
     private static WrappedBlockState blockAt(Context context, int x, int y, int z) {
-        return stateAt(context.chunk, context.world, x, y, z);
+        if (y < context.chunk.getMinY() || y > context.chunk.getMaxY()) return Blocks.state("air");
+        if (Math.floorDiv(x, 16) != context.chunk.chunkX()
+                || Math.floorDiv(z, 16) != context.chunk.chunkZ()) return Blocks.state("air");
+        return context.chunk.getBlock(Math.floorMod(x, 16), y, Math.floorMod(z, 16));
     }
 
     private static boolean canReplace(World world, int y, WrappedBlockState existing,

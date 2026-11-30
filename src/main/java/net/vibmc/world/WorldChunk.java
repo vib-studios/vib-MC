@@ -7,6 +7,8 @@ import com.github.retrooper.packetevents.protocol.world.biome.Biome;
 import com.github.retrooper.packetevents.protocol.world.biome.Biomes;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import net.vibmc.world.gen.vanilla.VanillaAquifer;
 import net.vibmc.world.gen.vanilla.feature.VanillaFeatureRegistry;
 import net.vibmc.world.gen.vanilla.structure.BlockStateResolver;
@@ -17,6 +19,7 @@ public class WorldChunk {
     public static final int MAX_Y = 320; // exclusive
     public static final int DEFAULT_WORLD_HEIGHT = MAX_Y - MIN_Y; // 384
     private static final int SEA_LEVEL = 63;
+    private static final Map<Long, VanillaAquifer> AQUIFERS = new ConcurrentHashMap<Long, VanillaAquifer>();
 
     private final World world;
     private final int chunkX;
@@ -157,7 +160,7 @@ public class WorldChunk {
                     if (y > minY + 4 && y < surface - 5 && isCave(terrain, worldX, y, worldZ)) {
                         // Seeded aquifers decide whether a cave void is dry, water-filled or
                         // a deep lava pocket. A flat y < 0 lava fill made every cave a lake.
-                        VanillaAquifer aquifer = chunk.world.aquiferFor(chunk.world.seed());
+                        VanillaAquifer aquifer = aquiferFor(chunk.world.seed());
                         chunk.setBlock(x, y, z, aquifer.fluidAt(worldX, y, worldZ));
                         continue;
                     }
@@ -225,6 +228,16 @@ public class WorldChunk {
                 }
             }
         }
+    }
+
+    private static VanillaAquifer aquiferFor(long seed) {
+        VanillaAquifer aquifer = AQUIFERS.get(seed);
+        if (aquifer == null) {
+            VanillaAquifer created = new VanillaAquifer(seed);
+            VanillaAquifer existing = AQUIFERS.putIfAbsent(seed, created);
+            aquifer = existing == null ? created : existing;
+        }
+        return aquifer;
     }
 
     private static boolean isBadlands(Biome biome) {

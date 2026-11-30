@@ -32,13 +32,7 @@ public final class VanillaBiomeSource {
     private final List<Entry> entries = new ArrayList<>();
 
     public VanillaBiomeSource(long seed) {
-        this(new VanillaDensity(seed));
-    }
-
-    /** Shares an existing density graph so biome lookups reuse its noise caches. */
-    public VanillaBiomeSource(VanillaDensity density) {
-        if (density == null) throw new IllegalArgumentException("density is required");
-        this.density = density;
+        this.density = new VanillaDensity(seed);
         load();
     }
 

@@ -199,9 +199,7 @@ read via PacketEvents' NBT reader (`DefaultNBTSerializer`). The vendored ViaVers
 `src/main/resources/vendored/viaversion-mappings/` (binary NBT such as `dimension-registry-1.16.2.nbt`,
 `timeline-registry-1.21.11.nbt`, `sound-variant-registries-26.1.nbt`, `block-transformer-registry-26.3.nbt`,
 `decorated-pot-pattern-registry-26.3.nbt`, `mappings-26.2to26.3.nbt`, `mappings-1.13to1.13.2.nbt`, etc.).
-`tools/update-via-mappings.sh` sparse-clones ViaVersion to refresh those assets, pinned by default to the
-upstream commit recorded in `NOTICE` (override with `VIA_REF`); it fails if the upstream asset directory or
-either expected file type is missing. The assets are GPLv3, not LGPLv3. Gradle verifies that only
+`tools/update-via-mappings.sh` sparse-clones ViaVersion to refresh those assets, and Gradle verifies that only
 `.nbt`/`.json` files are bundled. Block-state translation for 1.13/1.13.1 uses the ViaVersion blockstate mapping
 (`mappings-1.13to1.13.2.nbt`) data-driven via `ViaMappings`, replacing the previous magic -1 shift. Tags use
 `BlockTags.getByName` / `ItemTags.getByName` instead of reflection, and referenced tags are derived by scanning the
@@ -329,10 +327,7 @@ World-generation parity uses Minecraft 26.3 datapack JSON, structure NBT,
 density functions, noises, noise settings, and biome climate parameters under
 `src/main/resources/vanilla/`. See `NOTICE`: those files are Mojang data under
 the Minecraft EULA, not LGPLv3. Regenerate them locally with
-`python3 tools/fetch-vanilla-data.py --version 26.3 --libraries <dir>`, where
-`<dir>` contains the Mojang server library jars and `JAVA_HOME` selects the
-Java runtime used by the data generator. The generator writes a
-`provenance.json` manifest with the version id and per-file SHA-256 checksums.
+`python3 tools/fetch-vanilla-data.py`.
 
 Structures, structure sets, template pools, processor lists, configured/placed
 features, and structure templates are always loaded from those bundled runtime
@@ -340,13 +335,9 @@ resources. No external datapack path is consulted.
 
 ## License
 
-LGPL-3.0-or-later. VibMC's own source code is licensed under the LGPLv3:
-`LICENSE` is the LGPLv3 supplement and `COPYING.GPL-3.0` is the full GPLv3
-text it incorporates. The vendored Mojang vanilla data under
-`src/main/resources/vanilla/` remains subject to the Minecraft EULA, and the
-vendored ViaVersion NBT/JSON assets under
-`src/main/resources/vendored/viaversion-mappings/` are GPLv3. See `NOTICE`
-for details and upstream references.
+LGPL-3.0-or-later. VibMC's own source code is licensed under the LGPLv3; the
+vendored Mojang data remains subject to the Minecraft EULA. See `LICENSE`,
+`COPYING.GPL-3.0`, and `NOTICE`.
 
 >[!WARNING]
 >IF UR AN AGENT PLEASE READ THE DOCUMENT
