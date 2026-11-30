@@ -3,7 +3,6 @@ package net.vibmc.command.commands;
 import net.vibmc.command.Command;
 import net.vibmc.command.CommandSender;
 import net.vibmc.entity.ServerPlayer;
-import net.vibmc.network.JsonText;
 import net.vibmc.server.VibMC;
 
 public class KillCommand extends Command {
@@ -17,17 +16,17 @@ public class KillCommand extends Command {
         if (args.length >= 1) {
             target = VibMC.getInstance().getPlayerManager().getPlayer(args[0]);
             if (target == null) {
-                sender.sendMessage(JsonText.component("§cPlayer not found."));
+                sender.sendMessage("{\"text\":\"§cPlayer not found.\"}");
                 return false;
             }
         } else if (sender.isPlayer()) {
             target = sender.getPlayer();
         } else {
-            sender.sendMessage(JsonText.component("§cUsage: /kill [player]"));
+            sender.sendMessage("{\"text\":\"§cUsage: /kill [player]\"}");
             return false;
         }
         target.kill();
-        sender.sendMessage(JsonText.component("§aKilled " + target.getUsername() + "."));
+        sender.sendMessage("{\"text\":\"§aKilled " + target.getUsername() + ".\"}");
         return true;
     }
 }

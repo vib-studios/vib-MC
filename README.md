@@ -5,13 +5,13 @@
 [![Work in Progress](https://img.shields.io/badge/status-WIP-red?style=for-the-badge)]()
 [![AI Generated](https://img.shields.io/badge/AI-Generated-9cf?style=for-the-badge)]()
 [![Vibecoded](https://img.shields.io/badge/Vibecoded-ff69b4?style=for-the-badge)]()
-[![Minecraft](https://img.shields.io/badge/Minecraft-1.8--26.3-blue?style=for-the-badge&logo=minecraft)]()
-[![License: LGPL--3.0](https://img.shields.io/badge/License-LGPL--3.0-blue?style=for-the-badge)](LICENSE)
+[![Minecraft](https://img.shields.io/badge/Minecraft-1.8--26.1.2-blue?style=for-the-badge&logo=minecraft)]()
+[![License: GPL--3.0](https://img.shields.io/badge/License-GPL--3.0-yellow?style=for-the-badge)](LICENSE)
 [![Rolling Release](https://img.shields.io/badge/release-rolling%20latest-blue?style=for-the-badge)](https://github.com/vib-studios/vib-MC/releases/latest)
 
 **vibed into existence** — a Minecraft server made entirely by AI, one prompt at a time.
 
-**Minecraft 1.8 → 26.3** — excluding 1.16, 1.16.1 and 1.19.3
+**Minecraft 1.8 → 26.1.2** — excluding 1.16, 1.16.1 and 1.19.3
 
 </div>
 
@@ -25,7 +25,11 @@ vib-MC is a hobby/experimental project and is not intended to replace mature ser
 
 ## Releases
 
+<<<<<<< HEAD
 vib-MC ships as a **rolling release**. Every push to `main` rebuilds and republishes a single `latest` release, so the download link never changes. Older `vX.Y.Z` tags are kept as history:
+=======
+vib-MC ships as a **rolling release**. There are no fixed version releases any more: every push to `main` rebuilds and republishes a single `latest` release, so the download link never changes:
+>>>>>>> parent of 4601a45 (Merge pull request #13 from vib-studios/arena/01a0c9ea-vib-mc)
 
 ```text
 https://github.com/vib-studios/vib-MC/releases/latest/download/vib-mc.jar
@@ -33,23 +37,19 @@ https://github.com/vib-studios/vib-MC/releases/latest/download/vib-mc.jar
 
 Grab `vib-mc.jar` from the [latest release](https://github.com/vib-studios/vib-MC/releases/latest). The `vX.Y.Z` tags further down are kept as history from before the switch.
 
-## Current build
+## Current build — the survival release
 
-**The current build is where vib-MC stops being a world you look at and becomes one you can play.** Blocks drop what you break, tools wear out, sand and gravel fall, water and lava flow, leaves decay, and ore generates in veins. You can starve, drown, suffocate, burn and fall — and heal again when you are fed. Crafting works in your inventory and at a crafting table, furnaces smelt, chests keep 27 slots across restarts, armour reduces damage, and PvP hits back with knockback. Players see each other on modern clients, and the death screen names the actual cause. Blocks, damage and deaths finally make sounds.
+**v0.0.7 is where vib-MC stops being a world you look at and becomes one you can play.** Blocks drop what you break, tools wear out, sand and gravel fall, water and lava flow, leaves decay, and ore generates in veins. You can starve, drown, suffocate, burn and fall — and heal again when you are fed. Crafting works in your inventory and at a crafting table, furnaces smelt, chests keep 27 slots across restarts, armour reduces damage, and PvP hits back with knockback. Blocks, damage and deaths finally make sounds.
 
-Mobs now share the world with you: zombies, skeletons, creepers, spiders, Endermen, blazes, ghasts, magma cubes, passive animals, and the Ender Dragon in the End. They chase, attack, take damage, drop visible items you can pick up, and are simulated server-side. vib-MC is not a Vanilla or Paper replacement, and not every Minecraft mechanic is implemented, but the survival loop is real.
+No mobs yet, and no item entities — drops go straight into your inventory. vib-MC is not a Vanilla or Paper replacement, and not every Minecraft mechanic is implemented, but the survival loop is real.
 
 ### Multi-version support
 
-vib-MC accepts Minecraft Java Edition clients from **1.8 through 26.3**, over PacketEvents-based multi-version networking on top of Netty. Configuration registries for 26.2 and 26.3 (including `sulfur_cube_archetype`, `block_transformer` and `decorated_pot_pattern`) are supplied by vendored ViaVersion NBT assets read through PacketEvents, so newer clients receive the registries they expect.
+vib-MC accepts Minecraft Java Edition clients from **1.8 through 26.1.2**, over PacketEvents-based multi-version networking on top of Netty.
 
 Explicitly **not** supported: **1.16**, **1.16.1** and **1.19.3** — those three are rejected at handshake (see [Protocol version model](#protocol-version-model) for why).
 
-## Previous Release — v0.0.7
-
-v0.0.7 - The survival release: block drops, falling physics, flowing fluids, hunger, crafting, smelting, chest storage, armour, PvP, mobs, item drops and sounds.
-
-## Earlier Release — v0.0.6
+## Previous Release — v0.0.6
 
 v0.0.6 - Add PacketEvents-based protocol handling, player storage, world persistence and generation, structure resources, updated tests, and supporting development tools.
 
@@ -64,9 +64,9 @@ v0.0.6 - Add PacketEvents-based protocol handling, player storage, world persist
 - Chunks load from disk when already saved
 - New chunks are generated only when they do not already exist
 - Incremental saving — unchanged chunks are not rewritten
-- `/save-all` saves changed chunks, mob/item entity data, and players, and reports what was written
+- `/save-all` actually saves changed chunks and reports how many were written
 - Automatic saving through `autosave-interval-ticks`
-- Runtime `/save-on` and `/save-off` control automatic saves; `/save-all` forces a save, and shutdown still persists world and player data
+- Runtime `/save-on` and `/save-off` control; `/save-all` always forces a save
 - Corrupt/truncated chunk files are detected and regenerated
 - Chunk writes use temporary files before replacement to reduce partial-write corruption
 
@@ -114,7 +114,7 @@ For an existing world, the seed stored in `level.dat` takes priority over the co
 | Status | Feature |
 |:------:|---------|
 | ✅ | Server startup |
-| ✅ | Minecraft 1.8 – 26.3 client connections (except 1.16, 1.16.1, 1.19.3) |
+| ✅ | Minecraft 1.8 – 26.1.2 client connections (except 1.16, 1.16.1, 1.19.3) |
 | ✅ | Custom world generation |
 | ✅ | Chunk generation and streaming |
 | ✅ | Players appear in each other's tab list and world |
@@ -138,11 +138,8 @@ For an existing world, the seed stored in `level.dat` takes priority over the co
 | ✅ | Block physics — falling sand/gravel, flowing water and lava, leaf decay |
 | ✅ | Hunger, food and damage (fall, void, drowning, suffocation, fire, lava, cactus, starvation) |
 | ✅ | Crafting, smelting and chest storage |
-| ✅ | Native vanilla crafting/furnace windows with all quick mouse actions |
 | ✅ | Armour and PvP combat |
-| ✅ | Mobs — hostile, passive, ranged, explosive, and the Ender Dragon |
-
-Crafting opens the vanilla 2x2 inventory grid and 3x3 workbench screen. The server does not synchronize the client recipe book across every supported version, so ingredients must be placed in the grid manually; once a result appears, all vanilla quick actions (shift-click, drag, drop, offhand swap and double-click collection) work.
+| ❌ | Mobs |
 
 ## World Generation
 
@@ -158,19 +155,29 @@ The generator is being expanded with features such as:
 - Different environments/biomes
 - Generated structures
 
-World generation uses a seed and remains deterministic for a given world seed. The Overworld interprets vendored vanilla 26.3 density functions, noise, and biome climate parameters; the Nether uses vanilla noise-driven biomes and dimension-specific surface blocks; the End keeps deterministic central islands. Existing saved chunks are preserved; only newly generated chunks use the newer generator.
+World generation uses a seed and remains deterministic for a given world seed. New chunks now use vanilla-scale sea level and layered grass/dirt/stone terrain, beaches, oceans, hills, caves, coal and iron ore. The Nether has a bedrock roof, netherrack caverns, soul sand, and lava; the End has deterministic central islands. Oak trees are placed through data-driven structure templates with biome inclusion/exclusion and terrain anchors, so they do not generate in deserts or oceans and trunks remain grounded. Every newly generated structured Overworld has a deterministic multi-piece village near spawn with four houses, roads, a well, and a farm. Existing saved chunks are preserved; only newly generated chunks use the newer generator.
 
-## Vanilla-data structures and features
+## Data-driven structures
 
-Generated objects come from Minecraft's own data, vendored under `src/main/resources/vanilla/data/minecraft/`. There is no custom `.vstruct`/`.vpool`/`.vstructure` format and no external `structures/` override path. `VanillaStructureCatalog` reads structure JSON, template pools, processor lists, and structure NBT; `VanillaStructureRegistry` applies structure-set placement and jigsaw assembly. `VanillaFeatureCatalog` and `VanillaFeatureRegistry` read configured/placed features and place trees, vegetation, ores, springs, fungi, and other feature types using their JSON configuration. Both systems honor biome and dimension filters and are disabled when `generate-structures=false`.
+Generated objects are owned by the structure system rather than hardcoded into the terrain generator. The registry supports reusable `.vstruct` pieces, weighted and recursively nested `.vpool` pools, and multi-piece `.vstructure` composites. Templates support palettes, individual blocks, compact cuboid `fill` operations, biome rules, rotation, terrain anchoring, per-block surface conformance, spacing, salts, and deterministic selection. Built-ins are indexed under `src/main/resources/structures/`, while server-specific files under `structures/` can add or override registry entries.
+
+The spawn village is a real composite resource at `structures/village/spawn_village.vstructure`. Its roads, house, well, and farm are separate templates, and house nodes resolve through nested weighted pools. Composite node coordinates identify the child template's declared anchor—not its minimum corner—so rotation keeps a piece centered on its requested position. `terrain` anchoring places template Y=0 at the terrain surface, while `surface` projects every block column onto its own terrain surface. Composites can declare `exclude-structures`; the village excludes `minecraft:oak_tree` across its configured footprint, preventing trunks or canopies from intersecting the village. Oak trees remain standalone structure templates. Both are disabled when `generate-structures=false`.
+
+```properties
+name=example:small_rock
+size=2,1,2
+dimension=overworld
+spacing=12
+salt=12345
+chance=0.25
+palette.0=minecraft:stone
+block=0,0,0,0
+block=1,0,0,0
+```
 
 ## Blocks, portals, and persistence
 
 Player digging and placement now update authoritative chunks, broadcast block-change packets, invalidate the network cache, and persist through autosave or `/save-all`. Creative hotbar updates and basic survival stack consumption are supported. Nether portals are no longer generated: build a standard 4x5 obsidian frame and use flint and steel on it; the server detects the completed frame and fills its interior. End Portal Frames can be placed, filled one-by-one with Eyes of Ender, and activate a completed 12-frame ring.
-
-## Mobs
-
-Hostile and passive mobs are authoritative server-side entities, spawned naturally around players when `spawn-monsters` and `spawn-animals` are enabled in `server.properties`. They pursue targets, wander, melee or repeatedly fire projectiles, creepers visibly swell and hiss while their fuse burns, then blast a crater, knock nearby players back, and drop their loot, Endermen teleport cleanly to a new visual position after eye contact or damage and are hurt by rain or water, undead burn in daylight, sheep and cows graze grass down to dirt, and the Ender Dragon appears in the End. Passive animals ignore players who only walk past, flee only after being hit, and then calm down after a short panic. Mobs respect solid blocks with their full width and height (Endermen need three blocks of headroom, so two-block doors stop them), step up single-block obstacles, fall under gravity, swing when attacking, flash red when hurt, and glance around while idle; melee, projectiles, explosions, and Enderman eye contact all need a clear line of sight, Endermen only fight the player who actually provoked them, and provocation requires the player's crosshair to pass through the Enderman's eyes rather than merely pointing near it. Attacks are paced so they do not hit every tick. Mobs that nobody has near them despawn, while the Ender Dragon stays with its dimension. Ranged mobs kite rather than hugging the player, and skeletons are rendered holding a bow. Any destroyed block or mob death produces visible item drops that can be picked up by walking over them, whether or not a player caused it. Mobs and dropped items persist through autosave, `/save-all`, and restarts in each world's `entities.dat`. `/spawnmob <type> [player]` spawns a specific mob for testing or boss fights (for example `/spawnmob blaze` or `/spawnmob ender_dragon`). Their movement is deliberately simple — there is no full vanilla-style pathfinding yet.
 
 ## Operators
 
@@ -182,29 +189,15 @@ Protocol 340 packet IDs, version metadata, brand channel, and wire constants are
 
 ## Protocol version model
 
-PacketEvents owns handshake version detection and connection-state transitions, and vib-MC configures it with the latest supported baseline (Minecraft 26.3) instead of a hardcoded 1.12.2 server version. That baseline only selects registry/PacketType defaults; because this custom endpoint accepts multiple wire versions directly, PacketEvents prepares each wrapper against the target `User#getClientVersion()` so packet IDs and version-dependent wrapper layouts match that connection. PacketEvents currently exposes this behavior behind its `ChannelInjector#isProxy()` capability even though vib-MC is not a forwarding proxy; no ViaVersion translation layer is installed. This does not invent semantic translations for concepts vib-MC has not implemented, but supported wrappers are encoded with the target protocol's IDs and layouts. Minecraft 1.16 and 1.16.1 are explicitly rejected because PacketEvents 2.13 reports incorrect clientbound packet IDs for those two releases. Minecraft 1.19.3 is also rejected because PE reads a profile-key field that the release no longer sends. Configuration and registry compatibility currently targets Minecraft 26.3 with PacketEvents 2.14.0; the required registry data is vendored from ViaVersion Mappings rather than requiring a ViaVersion runtime.
+vib-MC uses Minecraft 1.12.2 semantics and registries while PacketEvents owns handshake version detection and connection-state transitions. Because this custom endpoint accepts multiple wire versions directly, PacketEvents prepares each wrapper against the target `User#getClientVersion()` so packet IDs and version-dependent wrapper layouts match that connection. PacketEvents currently exposes this behavior behind its `ChannelInjector#isProxy()` capability even though vib-MC is not a forwarding proxy; no ViaVersion translation layer is installed. This does not invent semantic translations for concepts vib-MC has not implemented, but supported wrappers are encoded with the target protocol's IDs and layouts. Minecraft 1.16 and 1.16.1 are explicitly rejected because PacketEvents 2.13 reports incorrect clientbound packet IDs for those two releases. Minecraft 1.19.3 is also rejected because PE reads a profile-key field that the release no longer sends. Verified compatibility currently stops at exactly Minecraft 26.1.2.
 
 ## PacketEvents-backed world data
 
 World chunks store PacketEvents `WrappedBlockState` objects directly, and inventories use PacketEvents `ItemStack`/`ItemType` directly. Structure palettes, terrain generation, block interaction, creative inventory updates, durability, `/give`, persistence, and chunk packets all share those semantic objects instead of parallel vib-MC block/item IDs.
 
-Player data and world containers share one versioned `InventoryCodec`. The server is authoritative: slots are copied on every read/write, stacks are clamped to their item's maximum, and an obsolete or damaged save file is discarded rather than partially migrated. Window sessions derive their menu ids and slot counts from the target client version, so crafting, furnace and chest screens open natively from 1.8 through 26.3 without a global server-version switch.
-
 A `ServerPlayer` is created immediately for every PacketEvents `User`. Its world, UUID, username, and other not-yet-known login state remain nullable until authentication completes; `isInWorld()` distinguishes active gameplay players. Packet wrappers are created at call sites and sent directly with `User.sendPacket(...)`; there is no pending-connection class, packet facade, or parallel protocol implementation.
 
-Generator biomes use stable Minecraft resource keys. PacketEvents remains responsible for gameplay mappings and packet wrappers.
-Registry and configuration payloads are built from PacketEvents versioned registries, with ViaVersion mapping NBT assets
-read via PacketEvents' NBT reader (`DefaultNBTSerializer`). The vendored ViaVersion data lives under
-`src/main/resources/vendored/viaversion-mappings/` (binary NBT such as `dimension-registry-1.16.2.nbt`,
-`timeline-registry-1.21.11.nbt`, `sound-variant-registries-26.1.nbt`, `block-transformer-registry-26.3.nbt`,
-`decorated-pot-pattern-registry-26.3.nbt`, `mappings-26.2to26.3.nbt`, `mappings-1.13to1.13.2.nbt`, etc.).
-`tools/update-via-mappings.sh` sparse-clones ViaVersion to refresh those assets, pinned by default to the
-upstream commit recorded in `NOTICE` (override with `VIA_REF`); it fails if the upstream asset directory or
-either expected file type is missing. The assets are GPLv3, not LGPLv3. Gradle verifies that only
-`.nbt`/`.json` files are bundled. Block-state translation for 1.13/1.13.1 uses the ViaVersion blockstate mapping
-(`mappings-1.13to1.13.2.nbt`) data-driven via `ViaMappings`, replacing the previous magic -1 shift. Tags use
-`BlockTags.getByName` / `ItemTags.getByName` instead of reflection, and referenced tags are derived by scanning the
-produced NBT for `#`-prefixed references.
+Generator biomes use stable Minecraft resource keys. PacketEvents remains responsible for gameplay mappings and packet wrappers. The vendored PrismarineJS minecraft-data snapshots are used only for Java-edition registry/configuration payloads such as the modern Join Game dimension codec. `tools/update-minecraft-data.sh` creates a sparse checkout containing only the required PC `version.json` and `loginPacket.json` snapshots plus their indexes, and Gradle verifies that no unrelated datasets enter the runnable JAR.
 
 ## Movement policy
 
@@ -268,7 +261,7 @@ net.vibmc.entity          — entities
 net.vibmc.player          — players
 net.vibmc.inventory       — inventories, windows, and item data
 net.vibmc.crafting        — recipes and smelting
-net.vibmc.registry        — PacketEvents-backed registries + ViaVersion mappings NBT via PE NBT reader
+net.vibmc.registry        — vendored Minecraft data registries
 net.vibmc.plugin          — plugin support
 net.vibmc.command         — commands
 net.vibmc.permission      — permissions
@@ -277,7 +270,7 @@ net.vibmc.permission      — permissions
 ## Requirements
 
 - Java 8 or newer to run the current server/release line
-- JDK 17 or newer to run the Gradle 9.9.3 build (output bytecode still targets Java 8)
+- JDK 17 or newer to run the Gradle 9.7 build (output bytecode still targets Java 8)
 - Minecraft Java Edition for client testing
 
 For building from source, use the repository's Gradle wrapper when available:
@@ -286,7 +279,7 @@ For building from source, use the repository's Gradle wrapper when available:
 ./gradlew clean build
 ```
 
-The resulting server JAR is produced under `build/libs/`. The build uses Kotlin DSL; dependency versions live in `gradle/libs.versions.toml` and are referenced through generated `libs.*` accessors.
+The resulting server JAR is produced under `build/libs/`.
 
 With a local server running, the protocol tests drive real clients against it:
 
@@ -319,32 +312,11 @@ Before the switch to rolling releases, vib-MC published fixed version tags. Thos
 | ✅ | v0.0.5-hotfix.1 |
 | ✅ | v0.0.6 - PacketEvents & Netty based networking w/ multi-version |
 | ✅ | v0.0.6-hotfix.1 |
-| ✅ | v0.0.7 - survival: drops, physics, hunger, crafting, smelting, storage, combat |
-
-## Vanilla worldgen data
-
-World-generation parity uses Minecraft 26.3 datapack JSON, structure NBT,
-density functions, noises, noise settings, and biome climate parameters under
-`src/main/resources/vanilla/`. See `NOTICE`: those files are Mojang data under
-the Minecraft EULA, not LGPLv3. Regenerate them locally with
-`python3 tools/fetch-vanilla-data.py --version 26.3 --libraries <dir>`, where
-`<dir>` contains the Mojang server library jars and `JAVA_HOME` selects the
-Java runtime used by the data generator. The generator writes a
-`provenance.json` manifest with the version id and per-file SHA-256 checksums.
-
-Structures, structure sets, template pools, processor lists, configured/placed
-features, and structure templates are always loaded from those bundled runtime
-resources. No external datapack path is consulted.
+| 🚀 | **v0.0.7 - survival: drops, physics, hunger, crafting, smelting, storage, combat** |
 
 ## License
 
-LGPL-3.0-or-later. VibMC's own source code is licensed under the LGPLv3:
-`LICENSE` is the LGPLv3 supplement and `COPYING.GPL-3.0` is the full GPLv3
-text it incorporates. The vendored Mojang vanilla data under
-`src/main/resources/vanilla/` remains subject to the Minecraft EULA, and the
-vendored ViaVersion NBT/JSON assets under
-`src/main/resources/vendored/viaversion-mappings/` are GPLv3. See `NOTICE`
-for details and upstream references.
+GPL-3.0-or-later. This project is being relicensed for its PacketEvents-based networking stack. See `LICENSE`.
 
 >[!WARNING]
 >IF UR AN AGENT PLEASE READ THE DOCUMENT

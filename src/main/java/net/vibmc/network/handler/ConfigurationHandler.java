@@ -10,7 +10,7 @@ import net.vibmc.entity.ServerPlayer;
 import net.vibmc.network.ProtocolState;
 import net.vibmc.network.packetevents.PacketEventsTags;
 import net.vibmc.network.packetevents.WrapperConfigServerUpdateTags;
-import net.vibmc.registry.RegistryDataCodec;
+import net.vibmc.registry.MinecraftDataRegistryCodec;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
@@ -34,7 +34,7 @@ public final class ConfigurationHandler implements PacketHandler {
         connection.getUser().sendPacket(new WrapperConfigServerPluginMessage("minecraft:brand",brandData()));
         connection.getUser().sendPacket(new WrapperConfigServerUpdateEnabledFeatures(
                 Collections.singleton(ResourceLocation.minecraft("vanilla"))));
-        if(RegistryDataCodec.usesSplitRegistries(version)){
+        if(MinecraftDataRegistryCodec.usesSplitRegistries(version)){
             waitingForKnownPacks=true;
             // We do not omit any registry entries, so there is no need to negotiate a built-in
             // pack. The response is still a required synchronization point in this format.
@@ -44,34 +44,32 @@ public final class ConfigurationHandler implements PacketHandler {
     }
 
     public synchronized void knownPacksSelected(ServerPlayer connection){
-        if(completed||!waitingForKnownPacks||registriesSent
-                ||connection.protocolState()!=ProtocolState.CONFIGURATION)return;
+        if(completed||!waitingForKnownPacks||registriesSent)return;
         waitingForKnownPacks=false;
         sendRegistriesAndFinish(connection,connection.getUser().getClientVersion());
     }
 
     private void sendRegistriesAndFinish(ServerPlayer connection,ClientVersion version){
         if(registriesSent)return;registriesSent=true;
-        if(RegistryDataCodec.usesSplitRegistries(version)){
+        if(MinecraftDataRegistryCodec.usesSplitRegistries(version)){
             for(java.util.Map.Entry<ResourceLocation,java.util.List<WrapperConfigServerRegistryData.RegistryElement>> registry:
-                    RegistryDataCodec.splitRegistries(version).entrySet()){
+                    MinecraftDataRegistryCodec.splitRegistries(version).entrySet()){
                 connection.getUser().sendPacket(new WrapperConfigServerRegistryData(
                         registry.getKey(),registry.getValue()));
             }
         }else{
             connection.getUser().sendPacket(new WrapperConfigServerRegistryData(
-                    RegistryDataCodec.create(version)));
+                    MinecraftDataRegistryCodec.create(version)));
         }
         connection.getUser().sendPacket(new WrapperConfigServerUpdateTags(PacketEventsTags.tagMap(
-                version,RegistryDataCodec.referencedTags(version),
-                RegistryDataCodec.referencedTagsByRegistry(version))));
+                version,MinecraftDataRegistryCodec.referencedTags(version),
+                MinecraftDataRegistryCodec.referencedTagsByRegistry(version))));
         // PacketEvents changes the outbound state to PLAY while serializing this packet.
         connection.getUser().sendPacket(new WrapperConfigServerConfigurationEnd());
     }
 
     public synchronized void complete(ServerPlayer connection){
-        if(completed||!sent||!registriesSent||waitingForKnownPacks
-                ||connection.protocolState()!=ProtocolState.CONFIGURATION)return;
+        if(completed||!sent||connection.protocolState()!=ProtocolState.CONFIGURATION)return;
         completed=true;
         connection.setProtocolState(ProtocolState.PLAY);
         connection.setHandler(new PlayHandler(connection));

@@ -9,7 +9,6 @@ import com.github.retrooper.packetevents.protocol.sound.Sounds;
  */
 public enum DamageSource {
     FALL("%s fell from a high place", Sounds.ENTITY_PLAYER_BIG_FALL, true, true),
-    ENDER_PEARL("%s hit the ground too hard", Sounds.ENTITY_PLAYER_HURT, false, true),
     VOID("%s fell out of the world", null, false, false),
     DROWNING("%s drowned", Sounds.ENTITY_PLAYER_HURT_DROWN, false, false),
     SUFFOCATION("%s suffocated in a wall", Sounds.ENTITY_PLAYER_HURT, false, false),
@@ -19,9 +18,6 @@ public enum DamageSource {
     CACTUS("%s was pricked to death", Sounds.ENTITY_PLAYER_HURT, true, true),
     STARVATION("%s starved to death", Sounds.ENTITY_PLAYER_HURT, false, false),
     PLAYER("%s was slain by %s", Sounds.ENTITY_PLAYER_HURT, true, true),
-    MOB("%s was slain by %s", Sounds.ENTITY_PLAYER_HURT, true, true),
-    EXPLOSION("%s was blown up by %s", Sounds.ENTITY_GENERIC_EXPLODE, true, true),
-    FIREBALL("%s was fireballed by %s", Sounds.ENTITY_PLAYER_HURT_ON_FIRE, true, true),
     GENERIC("%s died", Sounds.ENTITY_PLAYER_HURT, true, true);
 
     private final String deathMessage;
@@ -42,8 +38,8 @@ public enum DamageSource {
     public boolean usesInvulnerabilityFrames() { return usesInvulnerabilityFrames; }
 
     public String deathMessage(String victim, String attacker) {
-        return this == PLAYER || this == MOB || this == EXPLOSION || this == FIREBALL
-                ? String.format(deathMessage, victim, attacker == null ? "a mob" : attacker)
+        return this == PLAYER
+                ? String.format(deathMessage, victim, attacker == null ? "a player" : attacker)
                 : String.format(deathMessage, victim);
     }
 }

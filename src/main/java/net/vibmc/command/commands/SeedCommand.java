@@ -2,7 +2,6 @@ package net.vibmc.command.commands;
 
 import net.vibmc.command.Command;
 import net.vibmc.command.CommandSender;
-import net.vibmc.network.JsonText;
 import net.vibmc.server.VibMC;
 
 public class SeedCommand extends Command {
@@ -13,7 +12,7 @@ public class SeedCommand extends Command {
     @Override
     public boolean execute(CommandSender sender, String[] args) {
         long seed = VibMC.getInstance().getWorldManager().getMainWorld().seed();
-        sender.sendMessage(JsonText.component("§aSeed: " + seed));
+        sender.sendMessage("{\"text\":\"§aSeed: " + seed + "\"}");
         return true;
     }
 }

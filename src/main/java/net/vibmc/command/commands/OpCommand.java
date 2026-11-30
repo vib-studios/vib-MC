@@ -16,7 +16,6 @@ public final class OpCommand extends Command {
         if(player==null){sender.sendMessage(JsonText.component("§cPlayer must be online."));return false;}
         try { VibMC.getInstance().getOperatorManager().add(player); }
         catch(IOException e){sender.sendMessage(JsonText.component("§cCould not save ops.json: "+e.getMessage()));return false;}
-        VibMC.getInstance().getPlayerManager().updateOpLevel(player);
         sender.sendMessage(JsonText.component("§aMade "+player.getUsername()+" a server operator."));
         player.sendMessage(JsonText.component("§eYou are now a server operator."));
         return true;

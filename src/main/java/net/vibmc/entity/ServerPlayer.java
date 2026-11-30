@@ -1,16 +1,7 @@
 package net.vibmc.entity;
-import com.github.retrooper.packetevents.protocol.world.states.defaulttags.BlockTags;
-import net.vibmc.world.Blocks;
 
-import net.vibmc.inventory.Armor;
 import net.vibmc.inventory.Inventory;
-import net.vibmc.inventory.PlayerInventory;
 import com.github.retrooper.packetevents.protocol.item.ItemStack;
-import com.github.retrooper.packetevents.protocol.player.ClientVersion;
-import com.github.retrooper.packetevents.protocol.player.Combat;
-import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerCombatEvent;
-import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerDeathCombatEvent;
-import net.kyori.adventure.text.Component;
 import com.github.retrooper.packetevents.protocol.player.User;
 import io.netty.channel.Channel;
 import net.vibmc.network.ProtocolState;
@@ -33,7 +24,7 @@ public class ServerPlayer extends Entity {
     private PacketHandler handler;
     private ProtocolState protocolState=ProtocolState.HANDSHAKE;
     private String username,virtualHost,forwardedAddress;
-    private final PlayerInventory store;
+    private final Inventory inventory;
     private final Set<Long> sentChunks = ConcurrentHashMap.newKeySet();
     private GameMode gameMode;
     private boolean flying;
@@ -57,12 +48,16 @@ public class ServerPlayer extends Entity {
     private int nextTeleportId;
     private int pendingTeleportId=-1;
     private UUID cameraTargetUuid;
-    private final PlayerVitals vitals;
+    private final PlayerVitals vitals = new PlayerVitals(this);
+    private final ItemStack[] armor = new ItemStack[net.vibmc.inventory.Armor.SLOTS];
+    private ItemStack offhand = ItemStack.EMPTY;
     private int hurtCooldown;
     private DamageSource lastDamageSource = DamageSource.GENERIC;
     private String lastAttacker;
     private double lastExhaustionX, lastExhaustionZ;
+    private final net.vibmc.crafting.CraftingGrid crafting = new net.vibmc.crafting.CraftingGrid(2);
     private net.vibmc.inventory.WindowSession openWindow;
+    private ItemStack carried = ItemStack.EMPTY;
     private int nextWindowId = 1;
     private boolean sneaking, sprinting;
     private final java.util.concurrent.atomic.AtomicInteger pendingActions = new java.util.concurrent.atomic.AtomicInteger();
@@ -71,12 +66,11 @@ public class ServerPlayer extends Entity {
         this(null,user,null,null);
     }
 
-    @SuppressWarnings("this-escape")
     public ServerPlayer(World world, User user, String username, UUID uuid) {
         super(world, uuid);
         this.user = user;
         this.username = username;
-        this.store = new PlayerInventory();
+        this.inventory = new Inventory("Inventory", 36);
         this.gameMode = GameMode.SURVIVAL;
         this.heldItemSlot = 0;
         this.foodLevel = 20;
@@ -84,7 +78,7 @@ public class ServerPlayer extends Entity {
         this.x = 8.5;
         this.y = 0;
         this.z = 8.5;
-        this.vitals = new PlayerVitals(this);
+        java.util.Arrays.fill(armor, ItemStack.EMPTY);
     }
 
     public Channel channel(){return (Channel)user.getChannel();}
@@ -106,10 +100,10 @@ public class ServerPlayer extends Entity {
     public void forceClose(){if(channel().isOpen())channel().close();}
 
     public void spawnAtSpawn() {
-        // Resolving the first vanilla structure spawn can scan tens of thousands of placement
-        // cells and is far too slow to do while a client waits for its first play packet.
-        // Use the nearby world origin instead; findImmediateSpawn keeps the lookup bounded.
-        int[] spawn = getWorld().findImmediateSpawn(8, 8);
+        int[] spawn;
+        int[] structureSpawn = net.vibmc.world.structure.StructureRegistry.spawnPoint(getWorld());
+        if (structureSpawn != null) spawn = getWorld().findDrySpawn(structureSpawn[0],structureSpawn[1],24);
+        else spawn = getWorld().findDrySpawn(8, 8, 64);
         this.x = spawn[0] + 0.5;
         this.z = spawn[1] + 0.5;
         this.y = getWorld().findSafeSpawnY(spawn[0], spawn[1]);
@@ -156,56 +150,38 @@ public class ServerPlayer extends Entity {
             hurtCooldown=10;
         }
         float applied=source.reducedByArmor()
-                ? Armor.reduce(amount,Armor.totalPoints(store.armor()))
+                ?net.vibmc.inventory.Armor.reduce(amount,net.vibmc.inventory.Armor.totalPoints(armor))
                 :amount;
         lastDamageSource=source;
         lastAttacker=attacker;
         damage(applied);
         sendHealth();
-        net.vibmc.world.Effects.hurtFlash(world, x, y, z, getEntityId(), yaw);
+        net.vibmc.world.Effects.status(this,net.vibmc.world.Effects.STATUS_HURT);
         if(source.hurtSound()!=null)net.vibmc.world.Effects.sound(world,x,y,z,source.hurtSound(),
                 com.github.retrooper.packetevents.protocol.sound.SoundCategory.PLAYER,1.0f,1.0f);
         return true;
     }
 
     /**
-     * Death effects and the death message. The inventory is deliberately kept on death for now;
-     * mob and block drops already use real item entities, but player death drops are not wired up yet.
+     * Death effects and the death message. The inventory is deliberately kept: vib-MC has no
+     * item entities, so dropping it would destroy it with no way to get it back.
      */
     @Override
     protected void onDeath(){
         if(!isInWorld())return;
-        // Return cursor and crafting-grid contents before the death screen locks input.
-        try { net.vibmc.inventory.WindowService.close(this, false); } catch (Throwable ignored) {}
         net.vibmc.world.Effects.status(this,net.vibmc.world.Effects.STATUS_DEATH);
         net.vibmc.world.Effects.sound(world,x,y,z,
                 com.github.retrooper.packetevents.protocol.sound.Sounds.ENTITY_PLAYER_DEATH,
                 com.github.retrooper.packetevents.protocol.sound.SoundCategory.PLAYER,1.0f,1.0f);
-        if (username == null) return;
-        String message = lastDamageSource.deathMessage(username, lastAttacker);
-        // Chat alone leaves the modern death screen with just "You died"; the combat event is
-        // what makes the client show the actual reason under that title.
-        sendDeathReason(message);
-        VibMC server = VibMC.getInstance();
-        if (server == null) return;
+        VibMC server=VibMC.getInstance();
+        if(server==null||username==null)return;
+        String message=lastDamageSource.deathMessage(username,lastAttacker);
         server.getPlayerManager().broadcastMessage(net.vibmc.network.JsonText.component(message));
         server.getLogger().info("%s", message);
     }
 
     /** Gameplay packets decoded on Netty but not yet applied on the tick thread. */
     public java.util.concurrent.atomic.AtomicInteger pendingActions(){return pendingActions;}
-
-    /** Sends the death reason in the layout understood by this player's client version. */
-    private void sendDeathReason(String message) {
-        if (user == null || message == null) return;
-        Component reason = Component.text(message);
-        if (user.getClientVersion().isOlderThan(ClientVersion.V_1_17)) {
-            send(new WrapperPlayServerCombatEvent(Combat.ENTITY_DEAD, getEntityId(), 0, reason));
-        } else {
-            send(new WrapperPlayServerDeathCombatEvent(getEntityId(), null, reason));
-        }
-    }
-
     public boolean isSneaking(){return sneaking;}
     public void setSneaking(boolean value){sneaking=value;}
     public boolean isSprinting(){return sprinting;}
@@ -214,28 +190,31 @@ public class ServerPlayer extends Entity {
     public void setOnFire(int ticks){vitals.setOnFire(ticks);}
     public void addExhaustion(float amount){vitals.addExhaustion(amount);}
 
-    public ItemStack getArmorPiece(int slot){return store.getArmor(slot);}
+    public ItemStack getArmorPiece(int slot){
+        return slot<0||slot>=armor.length?ItemStack.EMPTY:armor[slot].copy();
+    }
 
     public void setArmorPiece(int slot,ItemStack piece){
-        store.setArmor(slot, piece);
+        if(slot<0||slot>=armor.length)return;
+        armor[slot]=piece==null?ItemStack.EMPTY:piece.copy();
         broadcastEquipment();
     }
 
-    public ItemStack getOffhandItem(){return store.offhand();}
+    public ItemStack getOffhandItem(){return offhand.copy();}
 
     public void setOffhandItem(ItemStack item){
-        store.setOffhand(item);
+        offhand=item==null?ItemStack.EMPTY:item.copy();
         broadcastEquipment();
     }
 
     public void broadcastEquipment(){
         VibMC server=VibMC.getInstance();
-        if(server!=null&&isInWorld()&&server.getPlayerManager()!=null)server.getPlayerManager().broadcastEquipment(this);
+        if(server!=null&&isInWorld())server.getPlayerManager().broadcastEquipment(this);
     }
 
     public void sendEntityFlags(){
         VibMC server=VibMC.getInstance();
-        if(server!=null&&isInWorld()&&server.getPlayerManager()!=null)server.getPlayerManager().broadcastEntityFlags(this);
+        if(server!=null&&isInWorld())server.getPlayerManager().broadcastEntityFlags(this);
     }
 
     /** Air-bubble metadata; index 1 has been the air supply since 1.9. */
@@ -269,30 +248,22 @@ public class ServerPlayer extends Entity {
     public boolean isSubmerged(){
         if(!isInWorld())return false;
         int bx=(int)Math.floor(x),by=(int)Math.floor(y),bz=(int)Math.floor(z);
-        if(by < world.getMinY() || by + 1 >= world.getMaxY()) return false;
-        return Blocks.isNamed(world.getBlockAt(bx,by,bz), "water")
-                || Blocks.isNamed(world.getBlockAt(bx,by+1,bz), "water");
-    }
-
-    /** True when the block at the player's feet or head is water or lava. */
-    public boolean isTouchingFluid(){
-        if(!isInWorld())return false;
-        int bx=(int)Math.floor(x),by=(int)Math.floor(y),bz=(int)Math.floor(z);
-        if(by < world.getMinY() || by + 1 >= world.getMaxY()) return false;
-        return (world.getBlockAt(bx,by,bz) != null && world.getBlockAt(bx,by,bz).isFluid())
-                || (world.getBlockAt(bx,by+1,bz) != null && world.getBlockAt(bx,by+1,bz).isFluid());
+        if(by<0||by>=255)return false;
+        return net.vibmc.world.Blocks.same(world.getBlockAt(bx,by,bz),net.vibmc.world.Blocks.WATER)
+                ||net.vibmc.world.Blocks.same(world.getBlockAt(bx,by+1,bz),net.vibmc.world.Blocks.WATER);
     }
 
     private boolean isSafeStandingPosition(double testX,double testY,double testZ){
         int bx=(int)Math.floor(testX),by=(int)Math.floor(testY),bz=(int)Math.floor(testZ);
-        if(by-1 < world.getMinY() || by+1 >= world.getMaxY()) return false;
+        if(by<1||by>=255)return false;
         com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState feet=world.getBlockAt(bx,by,bz);
         com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState head=world.getBlockAt(bx,by+1,bz);
         com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState floor=world.getBlockAt(bx,by-1,bz);
-        return Blocks.inTag(feet, BlockTags.AIR)
-                && Blocks.inTag(head, BlockTags.AIR)
-                && !Blocks.inTag(floor, BlockTags.AIR)
-                && !(floor != null && floor.isFluid());
+        return net.vibmc.world.Blocks.same(feet,net.vibmc.world.Blocks.AIR)
+                &&net.vibmc.world.Blocks.same(head,net.vibmc.world.Blocks.AIR)
+                &&!net.vibmc.world.Blocks.same(floor,net.vibmc.world.Blocks.AIR)
+                &&!net.vibmc.world.Blocks.same(floor,net.vibmc.world.Blocks.WATER)
+                &&!net.vibmc.world.Blocks.same(floor,net.vibmc.world.Blocks.LAVA);
     }
 
     @Override
@@ -302,7 +273,7 @@ public class ServerPlayer extends Entity {
         if (portalCooldown > 0) portalCooldown--;
         if (voidDamageCooldown > 0) voidDamageCooldown--;
         if (hurtCooldown > 0) hurtCooldown--;
-        if (y < 0 && voidDamageCooldown == 0 && gameMode != GameMode.CREATIVE && gameMode != GameMode.SPECTATOR) {
+        if (y < -64 && voidDamageCooldown == 0 && gameMode != GameMode.CREATIVE && gameMode != GameMode.SPECTATOR) {
             hurt(4.0f, DamageSource.VOID);
             voidDamageCooldown = 10;
         }
@@ -346,9 +317,9 @@ public class ServerPlayer extends Entity {
                 .getBlock(Math.floorMod(blockX, 16), blockY, Math.floorMod(blockZ, 16));
         com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState below = world.getChunk(Math.floorDiv(blockX, 16), Math.floorDiv(blockZ, 16))
                 .getBlock(Math.floorMod(blockX, 16), Math.max(0, blockY - 1), Math.floorMod(blockZ, 16));
-        boolean netherPortal = Blocks.isNamed(feet, "nether_portal");
-        boolean endPortal = Blocks.isNamed(feet, "end_portal")
-                || Blocks.isNamed(below, "end_portal");
+        boolean netherPortal = net.vibmc.world.Blocks.same(feet, net.vibmc.world.Blocks.NETHER_PORTAL);
+        boolean endPortal = net.vibmc.world.Blocks.same(feet, net.vibmc.world.Blocks.END_PORTAL)
+                || net.vibmc.world.Blocks.same(below, net.vibmc.world.Blocks.END_PORTAL);
         if (!netherPortal && !endPortal) {
             portalTicks = 0;
             return;
@@ -397,11 +368,10 @@ public class ServerPlayer extends Entity {
         } else {
             floatingCandidate = hasClientPosition && currentY - lastClientY >= -0.03125;
         }
-        boolean touchingFluid = isTouchingFluid();
-        if (hasClientPosition && !reportedOnGround && !touchingFluid && currentY < lastClientY) {
+        if (hasClientPosition && !reportedOnGround && currentY < lastClientY) {
             fallDistance += (float) (lastClientY - currentY);
-        } else if (reportedOnGround || touchingFluid) {
-            if (reportedOnGround && !touchingFluid && fallDistance > 3.0f && gameMode != GameMode.CREATIVE && gameMode != GameMode.SPECTATOR) {
+        } else if (reportedOnGround) {
+            if (fallDistance > 3.0f && gameMode != GameMode.CREATIVE && gameMode != GameMode.SPECTATOR) {
                 hurt(fallDistance - 3.0f, DamageSource.FALL);
             }
             fallDistance = 0.0f;
@@ -439,7 +409,6 @@ public class ServerPlayer extends Entity {
         floatingTicks = 0;
         floatingCandidate = false;
         hasClientPosition = false;
-        fallDistance = 0.0f;
         boolean confirmsTeleport=user!=null&&user.getClientVersion().isNewerThanOrEquals(
                 com.github.retrooper.packetevents.protocol.player.ClientVersion.V_1_9);
         int teleportId=confirmsTeleport?nextTeleportId++:0;
@@ -447,7 +416,7 @@ public class ServerPlayer extends Entity {
         pendingTeleportId=confirmsTeleport?teleportId:-1;
         if(user!=null)send(new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerPlayerPositionAndLook(x,y,z,yaw,pitch,(byte)0,teleportId,true));
         VibMC server = VibMC.getInstance();
-        if (server != null && server.getPlayerManager() != null) server.getPlayerManager().broadcastPlayerPosition(this);
+        if (server != null) server.getPlayerManager().broadcastPlayerPosition(this);
     }
 
     private void send(com.github.retrooper.packetevents.wrapper.PacketWrapper<?> packet){user.sendPacket(packet);}
@@ -463,7 +432,7 @@ public class ServerPlayer extends Entity {
     }
 
     public Inventory getInventory() {
-        return store.main();
+        return inventory;
     }
 
     public int getGameMode() {
@@ -575,10 +544,11 @@ public class ServerPlayer extends Entity {
 
     public net.vibmc.player.storage.PlayerData snapshotPersistentState() {
         if (!isInWorld() || uuid == null) throw new IllegalStateException("player is not fully initialized");
+        ItemStack[] worn = new ItemStack[armor.length];
+        for (int slot = 0; slot < armor.length; slot++) worn[slot] = armor[slot];
         return new net.vibmc.player.storage.PlayerData(world.name(), x, y, z, yaw, pitch,
                 health, foodLevel, foodSaturation, gameMode, flying, heldItemSlot,
-                store.inventorySnapshot(), store.armor(), store.offhand(),
-                vitals.airSupply(), vitals.exhaustion());
+                inventory.getSlots(), worn, offhand, vitals.airSupply(), vitals.exhaustion());
     }
 
     public void restorePersistentState(net.vibmc.player.storage.PlayerData data, World restoredWorld) {
@@ -595,7 +565,13 @@ public class ServerPlayer extends Entity {
         allowFlight = unrestricted || VibMC.getInstance().getConfig().allowFlight();
         flying = allowFlight && data.flying;
         heldItemSlot = Math.max(0, Math.min(8, data.heldItemSlot));
-        store.loadSnapshot(data.inventory, data.armor, data.offhand);
+        inventory.clear();
+        int length = Math.min(inventory.getSize(), data.inventory.length);
+        for (int slot = 0; slot < length; slot++) inventory.setSlot(slot, data.inventory[slot]);
+        java.util.Arrays.fill(armor, ItemStack.EMPTY);
+        int worn = Math.min(armor.length, data.armor.length);
+        for (int slot = 0; slot < worn; slot++) armor[slot] = data.armor[slot].copy();
+        offhand = data.offhand.copy();
         vitals.reset();
         vitals.setAirSupply(data.airSupply);
         vitals.setExhaustion(data.exhaustion);
@@ -608,82 +584,39 @@ public class ServerPlayer extends Entity {
     }
 
     public void addItem(ItemStack item) {
-        if (item == null || item.isEmpty()) return;
-        int leftover = store.main().addItem(item);
-        if (leftover > 0) {
-            World world = getWorld();
-            if (world != null) {
-                int maxStack = Math.max(1, item.getType().getMaxAmount());
-                int toDrop = leftover;
-                while (toDrop > 0) {
-                    int dropAmount = Math.min(maxStack, toDrop);
-                    ItemStack drop = item.copy();
-                    drop.setAmount(dropAmount);
-                    net.vibmc.entity.mob.ItemEntity dropEntity = new net.vibmc.entity.mob.ItemEntity(
-                            world, drop, getX(), getY() + 0.5, getZ(), getUuid());
-                    world.addEntity(dropEntity);
-                    net.vibmc.entity.mob.ItemEntity.spawnToViewers(dropEntity);
-                    toDrop -= dropAmount;
-                }
-            }
-        }
-        if (item.getAmount() - Math.max(0, leftover) > 0 || openWindow != null) sendInventory();
+        inventory.addItem(item);
+        sendInventory();
     }
 
-    /**
-     * Sends the player's authoritative inventory view. When a container window is open, refresh the
-     * open window so the player inventory portion stays in sync with the client.
-     */
     public void sendInventory() {
-        if (user == null) return;
-        if (openWindow != null) {
-            net.vibmc.inventory.WindowService.refresh(this);
-            return;
-        }
-        com.github.retrooper.packetevents.protocol.player.ClientVersion version = user.getClientVersion();
-        int slots = PlayerInventory.windowSlots(version);
-        java.util.List<ItemStack> items = new java.util.ArrayList<ItemStack>(slots);
-        for (int slot = 0; slot < slots; slot++) items.add(sanitizeForClient(windowSlot(slot), version));
-        try {
-            send(new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerWindowItems(
-                    0, inventoryStateId(), items, sanitizeForClient(getCarriedItem(), version)));
-        } catch (Throwable t) {
-            // A packet that cannot be encoded must never kill the connection: send an empty
-            // window with the same slot count so the client stays in sync.
-            java.util.List<ItemStack> empty = new java.util.ArrayList<ItemStack>(slots);
-            for (int slot = 0; slot < slots; slot++) empty.add(ItemStack.EMPTY);
-            try {
-                send(new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerWindowItems(
-                        0, inventoryStateId(), empty, ItemStack.EMPTY));
-            } catch (Throwable ignored) {}
-        }
-    }
-
-    /** Drops items or amounts that this player's client cannot represent. */
-    public ItemStack sanitizeForClient(ItemStack stack) {
-        return sanitizeForClient(stack, user == null
-                ? com.github.retrooper.packetevents.protocol.player.ClientVersion.getLatest()
-                : user.getClientVersion());
-    }
-
-    private static ItemStack sanitizeForClient(ItemStack stack, ClientVersion version) {
-        return net.vibmc.inventory.ClientItems.sanitize(stack, version);
+        if(user==null)return;
+        java.util.List<ItemStack> items=new java.util.ArrayList<>();
+        for(int slot=0;slot<46;slot++)items.add(windowSlot(slot));
+        send(new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerWindowItems(0,0,items,ItemStack.EMPTY));
     }
 
     /**
      * Maps a vanilla window-0 slot onto vib-MC storage: 0 is the crafting result, 1-4 the 2x2
      * grid, 5-8 armour, 9-35 the main inventory, 36-44 the hotbar, and 45 the offhand.
      */
-    public ItemStack windowSlot(int slot){return store.windowSlot(slot);}
+    public ItemStack windowSlot(int slot){
+        if(slot>=36&&slot<=44)return inventory.getSlot(slot-36);
+        if(slot>=9&&slot<=35)return inventory.getSlot(slot);
+        if(slot>=5&&slot<=8)return getArmorPiece(slot-5);
+        if(slot==45)return getOffhandItem();
+        if(slot>=1&&slot<=4)return crafting.getSlot(slot-1);
+        if(slot==0)return crafting.getResult();
+        return ItemStack.EMPTY;
+    }
 
     /** Writes a vanilla window-0 slot back into vib-MC storage. */
-    public void setWindowSlot(int slot,ItemStack item){store.setWindowSlot(slot, item);}
-
-    /** The state id echoed to the client in container and inventory packets. */
-    public int inventoryStateId(){return store.stateId();}
-
-    /** Advances the inventory state id after an accepted click or container opening. */
-    public int nextInventoryStateId(){return store.nextStateId();}
+    public void setWindowSlot(int slot,ItemStack item){
+        if(slot>=36&&slot<=44)inventory.setSlot(slot-36,item);
+        else if(slot>=9&&slot<=35)inventory.setSlot(slot,item);
+        else if(slot>=5&&slot<=8)setArmorPiece(slot-5,item);
+        else if(slot==45)setOffhandItem(item);
+        else if(slot>=1&&slot<=4)crafting.setSlot(slot-1,item);
+    }
 
     /** Allocates the next container window id, cycling through the byte range vanilla uses. */
     public int nextWindowId(){
@@ -691,11 +624,11 @@ public class ServerPlayer extends Entity {
         return nextWindowId;
     }
 
-    public net.vibmc.crafting.CraftingGrid getCrafting(){return store.crafting();}
+    public net.vibmc.crafting.CraftingGrid getCrafting(){return crafting;}
     public net.vibmc.inventory.WindowSession getOpenWindow(){return openWindow;}
     public void setOpenWindow(net.vibmc.inventory.WindowSession window){this.openWindow=window;}
-    public ItemStack getCarriedItem(){return store.carried();}
-    public void setCarriedItem(ItemStack item){store.setCarried(item);}
+    public ItemStack getCarriedItem(){return carried.copy();}
+    public void setCarriedItem(ItemStack item){carried=item==null?ItemStack.EMPTY:item.copy();}
 
     public Set<Long> getSentChunks() {
         return sentChunks;

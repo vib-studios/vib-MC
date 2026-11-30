@@ -10,17 +10,12 @@ import io.netty.channel.Channel;
 import net.vibmc.entity.ServerPlayer;
 
 public final class PacketEventsRuntime {
-    /** PacketType/registry baseline. Per-client packets are still encoded for their recipient. */
-    public static final ServerVersion SERVER_VERSION = ServerVersion.getLatest();
     private static volatile boolean initialized;
     private PacketEventsRuntime(){}
 
     public static synchronized void initialize(){
         if(initialized)return;
-        // Packets are encoded per connected client in proxy mode. The configured version is only
-        // the registry/PacketType baseline, so use the newest supported release instead of
-        // pretending to be an old backend and special-casing menu fields elsewhere.
-        ServerManagerAbstract server=new ServerManagerAbstract(){public ServerVersion getVersion(){return SERVER_VERSION;}};
+        ServerManagerAbstract server=new ServerManagerAbstract(){public ServerVersion getVersion(){return ServerVersion.V_1_12_2;}};
         PlayerManagerAbstract players=new PlayerManagerAbstract(){public int getPing(Object player){return 0;}public Object getChannel(Object player){if(player instanceof ServerPlayer)return ((ServerPlayer)player).getUser().getChannel();return player instanceof Channel?player:null;}};
         io.github.retrooper.packetevents.impl.netty.manager.protocol.ProtocolManagerAbstract protocols=
                 new io.github.retrooper.packetevents.impl.netty.manager.protocol.ProtocolManagerAbstract(){

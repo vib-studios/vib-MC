@@ -7,20 +7,16 @@ import com.github.retrooper.packetevents.protocol.player.ClientVersion;
 import com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState;
 import com.github.retrooper.packetevents.protocol.world.states.type.StateType;
 import com.github.retrooper.packetevents.protocol.world.states.type.StateTypes;
-import net.vibmc.entity.mob.ItemEntity;
 
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Random;
-import java.util.UUID;
 
 /**
  * What a broken block yields, and which tool is required to yield anything.
  *
- * Player mining honours tool tiers. Blocks destroyed by an explosion, decay, or a block update
- * ignore tiers and drop as visible item entities so no destruction silently eats the loot.
- * Stone yields cobblestone and ore drops follow modern semantics: iron ore yields raw iron for
- * 1.17+ clients, while older clients receive the ore block instead (see {@code ClientItems}).
+ * vib-MC has no item entities, so drops go straight into the breaking player's inventory.
+ * The tables follow 1.12.2 semantics: stone yields cobblestone, ores that need smelting drop
+ * themselves, and ores that do not drop their material.
  */
 public final class BlockDrops {
     /** Mining tiers, ordered. A block is only harvestable by a tool at or above its tier. */
@@ -30,7 +26,6 @@ public final class BlockDrops {
     private static final Map<StateType, int[]> DROP_AMOUNTS = new HashMap<>();
     private static final Map<StateType, Tier> PICKAXE_TIERS = new HashMap<>();
     private static final Map<ItemType, Tier> PICKAXE_LEVELS = new HashMap<>();
-    private static final Random DROP_RANDOM = new Random();
 
     static {
         // Blocks whose drop differs from the block itself.
@@ -41,17 +36,7 @@ public final class BlockDrops {
         DROPS.put(StateTypes.EMERALD_ORE, ItemTypes.EMERALD);
         DROPS.put(StateTypes.REDSTONE_ORE, ItemTypes.REDSTONE);
         DROPS.put(StateTypes.LAPIS_ORE, ItemTypes.LAPIS_LAZULI);
-        DROPS.put(StateTypes.DEEPSLATE_COAL_ORE, ItemTypes.COAL);
-        DROPS.put(StateTypes.DEEPSLATE_DIAMOND_ORE, ItemTypes.DIAMOND);
-        DROPS.put(StateTypes.DEEPSLATE_EMERALD_ORE, ItemTypes.EMERALD);
-        DROPS.put(StateTypes.DEEPSLATE_REDSTONE_ORE, ItemTypes.REDSTONE);
-        DROPS.put(StateTypes.DEEPSLATE_LAPIS_ORE, ItemTypes.LAPIS_LAZULI);
         DROPS.put(StateTypes.OAK_LEAVES, ItemTypes.AIR);
-        DROPS.put(StateTypes.SPRUCE_LEAVES, ItemTypes.AIR);
-        DROPS.put(StateTypes.BIRCH_LEAVES, ItemTypes.AIR);
-        DROPS.put(StateTypes.JUNGLE_LEAVES, ItemTypes.AIR);
-        DROPS.put(StateTypes.ACACIA_LEAVES, ItemTypes.AIR);
-        DROPS.put(StateTypes.DARK_OAK_LEAVES, ItemTypes.AIR);
         DROPS.put(StateTypes.FIRE, ItemTypes.AIR);
         DROPS.put(StateTypes.NETHER_PORTAL, ItemTypes.AIR);
         DROPS.put(StateTypes.END_PORTAL, ItemTypes.AIR);
@@ -61,8 +46,6 @@ public final class BlockDrops {
         // Multi-item drops as {minimum, maximum}.
         DROP_AMOUNTS.put(StateTypes.REDSTONE_ORE, new int[]{4, 5});
         DROP_AMOUNTS.put(StateTypes.LAPIS_ORE, new int[]{4, 8});
-        DROP_AMOUNTS.put(StateTypes.DEEPSLATE_REDSTONE_ORE, new int[]{4, 5});
-        DROP_AMOUNTS.put(StateTypes.DEEPSLATE_LAPIS_ORE, new int[]{4, 8});
 
         // Tool requirements. Anything absent drops without a tool.
         PICKAXE_TIERS.put(StateTypes.STONE, Tier.WOOD);
@@ -77,13 +60,6 @@ public final class BlockDrops {
         PICKAXE_TIERS.put(StateTypes.DIAMOND_ORE, Tier.IRON);
         PICKAXE_TIERS.put(StateTypes.EMERALD_ORE, Tier.IRON);
         PICKAXE_TIERS.put(StateTypes.REDSTONE_ORE, Tier.IRON);
-        PICKAXE_TIERS.put(StateTypes.DEEPSLATE_COAL_ORE, Tier.WOOD);
-        PICKAXE_TIERS.put(StateTypes.DEEPSLATE_IRON_ORE, Tier.STONE);
-        PICKAXE_TIERS.put(StateTypes.DEEPSLATE_LAPIS_ORE, Tier.STONE);
-        PICKAXE_TIERS.put(StateTypes.DEEPSLATE_GOLD_ORE, Tier.IRON);
-        PICKAXE_TIERS.put(StateTypes.DEEPSLATE_DIAMOND_ORE, Tier.IRON);
-        PICKAXE_TIERS.put(StateTypes.DEEPSLATE_EMERALD_ORE, Tier.IRON);
-        PICKAXE_TIERS.put(StateTypes.DEEPSLATE_REDSTONE_ORE, Tier.IRON);
         PICKAXE_TIERS.put(StateTypes.OBSIDIAN, Tier.DIAMOND);
 
         PICKAXE_LEVELS.put(ItemTypes.WOODEN_PICKAXE, Tier.WOOD);
@@ -123,73 +99,29 @@ public final class BlockDrops {
         return heldTier(held).ordinal() >= requiredTier(block).ordinal();
     }
 
-    /** The stack a modern client earns by mining {@code block} with {@code held}. */
-    public static ItemStack drop(WrappedBlockState block, ItemStack held, Random random) {
-        return drop(block, held, ClientVersion.getLatest(), random);
-    }
-
-    /** The stack a specific client earns by mining {@code block} with {@code held}. */
-    public static ItemStack drop(WrappedBlockState block, ItemStack held, ClientVersion version,
-                                 Random random) {
-        if (!canHarvest(block, held)) return ItemStack.EMPTY;
-        return dropIgnoringTool(block, version, random);
-    }
-
     /**
-     * The stack a block yields when something other than a player destroys it. Explosions and
-     * decay do not care about tool tiers, so stone still drops cobblestone without a pickaxe.
+     * The stack a block yields, or an empty stack when it yields nothing. {@code random} is
+     * the world's generator so variable drops stay reproducible within a session.
      */
-    public static ItemStack destroyDrop(WrappedBlockState block, Random random) {
-        return dropIgnoringTool(block, ClientVersion.getLatest(), random);
-    }
-
-    private static ItemStack dropIgnoringTool(WrappedBlockState block, ClientVersion version,
-                                              Random random) {
-        if (block == null || Blocks.same(block, Blocks.state("air")) || (block != null && block.isFluid())) return ItemStack.EMPTY;
-        Random source = random != null ? random : DROP_RANDOM;
+    public static ItemStack drop(WrappedBlockState block, ItemStack held, java.util.Random random) {
+        if (block == null || Blocks.same(block, Blocks.AIR) || Blocks.isFluid(block)) return ItemStack.EMPTY;
+        if (!canHarvest(block, held)) return ItemStack.EMPTY;
         // Leaves are the only food source in a world with no farming or mobs, so they drop
         // apples more generously than vanilla's 0.5%.
-        if (block.getType() == StateTypes.OAK_LEAVES || block.getType() == StateTypes.DARK_OAK_LEAVES) {
-            return source.nextInt(20) == 0
+        if (block.getType() == StateTypes.OAK_LEAVES) {
+            return random.nextInt(20) == 0
                     ? ItemStack.builder().type(ItemTypes.APPLE).amount(1)
                         .version(ClientVersion.V_1_12_2).build()
                     : ItemStack.EMPTY;
         }
-        boolean modern = version != null && version.isNewerThanOrEquals(ClientVersion.V_1_17);
         ItemType type = DROPS.get(block.getType());
         if (type == null) type = itemFor(block.getType());
-        if (block.getType() == StateTypes.IRON_ORE || block.getType() == StateTypes.DEEPSLATE_IRON_ORE) {
-            type = modern ? ItemTypes.RAW_IRON : ItemTypes.IRON_ORE;
-        } else if (block.getType() == StateTypes.GOLD_ORE || block.getType() == StateTypes.DEEPSLATE_GOLD_ORE) {
-            type = modern ? ItemTypes.RAW_GOLD : ItemTypes.GOLD_ORE;
-        }
         if (type == null || type == ItemTypes.AIR) return ItemStack.EMPTY;
         int amount = 1;
         int[] range = DROP_AMOUNTS.get(block.getType());
-        if (range != null) amount = range[0] + source.nextInt(range[1] - range[0] + 1);
+        if (range != null) amount = range[0] + random.nextInt(range[1] - range[0] + 1);
         // Gravel occasionally yields flint instead of itself, as in vanilla.
-        if (Blocks.same(block, Blocks.state("gravel")) && source.nextInt(10) == 0) type = ItemTypes.FLINT;
+        if (Blocks.same(block, Blocks.GRAVEL) && random.nextInt(10) == 0) type = ItemTypes.FLINT;
         return ItemStack.builder().type(type).amount(amount).version(ClientVersion.V_1_12_2).build();
-    }
-
-    /**
-     * Spawns the block's drop as a real item entity. {@code held} is null when nothing player-like
-     * destroyed the block, in which case tool tiers are ignored and anyone may collect the drop.
-     */
-    public static void spawnDrop(World world, int x, int y, int z, WrappedBlockState block,
-                                 ItemStack held, UUID owner) {
-        spawnDrop(world, x, y, z, block, held, ClientVersion.getLatest(), owner);
-    }
-
-    /** Spawns a drop tailored to the client that broke the block. */
-    public static void spawnDrop(World world, int x, int y, int z, WrappedBlockState block,
-                                 ItemStack held, ClientVersion version, UUID owner) {
-        if (world == null) return;
-        ItemStack drop = held == null ? destroyDrop(block, DROP_RANDOM)
-                : drop(block, held, version, DROP_RANDOM);
-        if (drop.isEmpty()) return;
-        ItemEntity item = new ItemEntity(world, drop, x + 0.5, y + 0.5, z + 0.5, owner);
-        world.addEntity(item);
-        ItemEntity.spawnToViewers(item);
     }
 }

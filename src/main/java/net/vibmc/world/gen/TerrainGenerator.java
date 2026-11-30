@@ -13,7 +13,7 @@ public class TerrainGenerator {
         double continents = fbm(x * 0.004, z * 0.004, 4);
         double hills = fbm(x * 0.02, z * 0.02, 3);
         double height = 62.0 + continents * 18.0 + hills * 5.0;
-        return Math.max(-56, Math.min(312, (int) height));
+        return Math.max(8, Math.min(240, (int) height));
     }
 
     public int hash(int x, int z) {

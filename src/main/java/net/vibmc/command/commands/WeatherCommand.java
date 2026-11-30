@@ -2,7 +2,6 @@ package net.vibmc.command.commands;
 
 import net.vibmc.command.Command;
 import net.vibmc.command.CommandSender;
-import net.vibmc.network.JsonText;
 import net.vibmc.server.VibMC;
 import net.vibmc.world.World;
 
@@ -16,7 +15,7 @@ public class WeatherCommand extends Command {
     @Override
     public boolean execute(CommandSender sender, String[] args) {
         if (args.length < 1) {
-            sender.sendMessage(JsonText.component("§cUsage: /weather <clear|rain|thunder>"));
+            sender.sendMessage("{\"text\":\"§cUsage: /weather <clear|rain|thunder>\"}");
             return false;
         }
         String weather = args[0].toLowerCase(Locale.ROOT);
@@ -24,15 +23,13 @@ public class WeatherCommand extends Command {
             case "clear":
             case "rain":
             case "thunder":
-                World world = sender.isPlayer() && sender.getPlayer().getWorld() != null
-                        ? sender.getPlayer().getWorld()
-                        : VibMC.getInstance().getWorldManager().getMainWorld();
+                World world = VibMC.getInstance().getWorldManager().getMainWorld();
                 world.weatherSystem().setWeather(weather);
                 VibMC.getInstance().getPlayerManager().broadcastWeather(world, weather);
-                sender.sendMessage(JsonText.component("§aWeather set to " + weather + "."));
+                sender.sendMessage("{\"text\":\"§aWeather set to " + weather + ".\"}");
                 return true;
             default:
-                sender.sendMessage(JsonText.component("§cInvalid weather. Use clear, rain or thunder."));
+                sender.sendMessage("{\"text\":\"§cInvalid weather. Use clear, rain or thunder.\"}");
                 return false;
         }
     }
