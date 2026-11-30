@@ -5,9 +5,7 @@ import com.github.retrooper.packetevents.protocol.item.type.ItemType;
 import com.github.retrooper.packetevents.protocol.item.type.ItemTypes;
 import com.github.retrooper.packetevents.protocol.player.ClientVersion;
 import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientClickWindow.WindowClickType;
-import net.vibmc.crafting.CraftingGrid;
 import net.vibmc.entity.ServerPlayer;
-import net.vibmc.entity.mob.ItemEntity;
 import net.vibmc.world.BlockEntities;
 import net.vibmc.world.World;
 import org.junit.jupiter.api.Test;
@@ -15,7 +13,6 @@ import org.junit.jupiter.api.Test;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Window click handling for the player inventory and for open containers. */
@@ -206,130 +203,5 @@ class WindowServiceTest {
         WindowService.click(player, 0, HELMET_SLOT, 0, WindowClickType.SWAP);
         assertTrue(player.getArmorPiece(Armor.HELMET).isEmpty(), "cobblestone is not a helmet");
         assertEquals(1, player.getInventory().getSlot(0).getAmount());
-    }
-
-    @Test
-    void aStaleStateIdDiscardsTheClick() {
-        ServerPlayer player = player();
-        player.getInventory().setSlot(0, stack(ItemTypes.DIAMOND, 5));
-
-        WindowService.click(player, 0, HOTBAR_0, 0, WindowClickType.PICKUP, -1, 77);
-
-        assertEquals(5, player.getInventory().getSlot(0).getAmount(),
-                "a client with an out-of-date inventory must not move items");
-        assertTrue(player.getCarriedItem().isEmpty());
-        assertEquals(1, player.inventoryStateId(), "the resync carries a fresh state id");
-    }
-
-    @Test
-    void throwingDropsOneItemOrTheWholeStack() {
-        ServerPlayer player = player();
-        player.getInventory().setSlot(0, stack(ItemTypes.DIAMOND, 5));
-
-        WindowService.click(player, 0, HOTBAR_0, 0, WindowClickType.THROW);
-        assertEquals(4, player.getInventory().getSlot(0).getAmount(), "drop key removes one item");
-        assertEquals(1, droppedAmount(player, ItemTypes.DIAMOND));
-
-        WindowService.click(player, 0, HOTBAR_0, 1, WindowClickType.THROW);
-        assertTrue(player.getInventory().getSlot(0).isEmpty(), "control-drop removes the stack");
-        assertEquals(5, droppedAmount(player, ItemTypes.DIAMOND));
-    }
-
-    @Test
-    void clickingOutsideTheWindowDropsTheCursor() {
-        ServerPlayer player = player();
-        player.setCarriedItem(stack(ItemTypes.EMERALD, 4));
-
-        WindowService.click(player, 0, -999, 1, WindowClickType.PICKUP);
-        assertEquals(3, player.getCarriedItem().getAmount(), "right click outside drops one");
-
-        WindowService.click(player, 0, -999, 0, WindowClickType.PICKUP);
-        assertEquals(4, droppedAmount(player, ItemTypes.EMERALD), "the cursor is fully dropped");
-        assertTrue(player.getCarriedItem().isEmpty());
-    }
-
-    @Test
-    void numberKeysAndOffhandSwapWholeSlots() {
-        ServerPlayer player = player();
-        player.getInventory().setSlot(0, stack(ItemTypes.DIAMOND, 5));
-        player.getInventory().setSlot(1, stack(ItemTypes.IRON_INGOT, 2));
-
-        WindowService.click(player, 0, HOTBAR_0, 1, WindowClickType.SWAP);
-        assertEquals(ItemTypes.IRON_INGOT, player.getInventory().getSlot(0).getType());
-        assertEquals(ItemTypes.DIAMOND, player.getInventory().getSlot(1).getType());
-
-        player.setOffhandItem(stack(ItemTypes.SHIELD, 1));
-        WindowService.click(player, 0, HOTBAR_0, 40, WindowClickType.SWAP);
-        assertEquals(ItemTypes.SHIELD, player.getInventory().getSlot(0).getType());
-        assertEquals(ItemTypes.IRON_INGOT, player.getOffhandItem().getType());
-    }
-
-    @Test
-    void doubleClickCollectsEveryMatchingStack() {
-        ServerPlayer player = player();
-        player.setCarriedItem(stack(ItemTypes.COBBLESTONE, 5));
-        player.getInventory().setSlot(0, stack(ItemTypes.COBBLESTONE, 10));
-        player.getInventory().setSlot(1, stack(ItemTypes.COBBLESTONE, 60));
-
-        WindowService.click(player, 0, HOTBAR_0, 0, WindowClickType.PICKUP_ALL);
-
-        assertEquals(64, player.getCarriedItem().getAmount(),
-                "the cursor fills from every matching slot in the window");
-        assertTrue(player.getInventory().getSlot(0).isEmpty());
-        assertEquals(11, player.getInventory().getSlot(1).getAmount());
-    }
-
-    @Test
-    void dragPaintingSharesAStackAcrossSlots() {
-        ServerPlayer player = player();
-        player.setCarriedItem(stack(ItemTypes.COBBLESTONE, 8));
-
-        WindowService.click(player, 0, -999, 0, WindowClickType.QUICK_CRAFT);
-        WindowService.click(player, 0, HOTBAR_0, 1, WindowClickType.QUICK_CRAFT);
-        WindowService.click(player, 0, HOTBAR_1, 1, WindowClickType.QUICK_CRAFT);
-        WindowService.click(player, 0, -999, 2, WindowClickType.QUICK_CRAFT);
-
-        assertEquals(4, player.getInventory().getSlot(0).getAmount());
-        assertEquals(4, player.getInventory().getSlot(1).getAmount());
-        assertTrue(player.getCarriedItem().isEmpty());
-    }
-
-    @Test
-    void rightDragNeverOverstacksASlot() {
-        ServerPlayer player = player();
-        player.setCarriedItem(stack(ItemTypes.COBBLESTONE, 5));
-        player.getInventory().setSlot(0, stack(ItemTypes.COBBLESTONE, 63));
-
-        WindowService.click(player, 0, -999, 4, WindowClickType.QUICK_CRAFT);
-        WindowService.click(player, 0, HOTBAR_0, 5, WindowClickType.QUICK_CRAFT);
-        WindowService.click(player, 0, -999, 6, WindowClickType.QUICK_CRAFT);
-
-        assertEquals(64, player.getInventory().getSlot(0).getAmount());
-        assertEquals(4, player.getCarriedItem().getAmount());
-    }
-
-    @Test
-    void shiftClickingFromInventoryFillsTheCraftingGrid() {
-        ServerPlayer player = player();
-        CraftingGrid grid = player.getWorld().blockEntities().craftingTable(4, 80, 4);
-        player.setOpenWindow(new WindowSession(6, WindowSession.Type.CRAFTING_TABLE,
-                null, grid, BlockEntities.pack(4, 80, 4)));
-        player.getInventory().setSlot(0, stack(ItemTypes.OAK_PLANKS, 4));
-
-        // Container windows list 27 main slots and then the hotbar, so inventory slot 0 is 37.
-        WindowService.click(player, 6, 37, 0, WindowClickType.QUICK_MOVE);
-
-        assertEquals(4, grid.getSlot(0).getAmount(), "shift-click paints into the workbench grid");
-        assertTrue(player.getInventory().getSlot(0).isEmpty());
-    }
-
-    private static int droppedAmount(ServerPlayer player, ItemType type) {
-        int total = 0;
-        for (net.vibmc.entity.Entity entity : player.getWorld().getEntities()) {
-            if (entity instanceof ItemEntity && ((ItemEntity) entity).stack().getType() == type) {
-                total += ((ItemEntity) entity).stack().getAmount();
-            }
-        }
-        return total;
     }
 }

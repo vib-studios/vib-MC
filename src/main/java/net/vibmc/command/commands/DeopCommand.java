@@ -16,7 +16,6 @@ public final class DeopCommand extends Command {
         if(player==null){sender.sendMessage(JsonText.component("§cPlayer must be online."));return false;}
         try { VibMC.getInstance().getOperatorManager().remove(player); }
         catch(IOException e){sender.sendMessage(JsonText.component("§cCould not save ops.json: "+e.getMessage()));return false;}
-        VibMC.getInstance().getPlayerManager().updateOpLevel(player);
         sender.sendMessage(JsonText.component("§aRemoved operator status from "+player.getUsername()+"."));
         return true;
     }

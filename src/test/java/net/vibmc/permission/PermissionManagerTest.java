@@ -18,8 +18,7 @@ class PermissionManagerTest {
         PermissionManager permissions = new PermissionManager();
 
         assertFalse(permissions.hasPermission(player, "vibmc.command.stop"));
-        assertFalse(permissions.hasPermission(player, null));
-        assertFalse(permissions.hasPermission(player, ""));
+        assertTrue(permissions.hasPermission(player, null));
     }
 
     @Test

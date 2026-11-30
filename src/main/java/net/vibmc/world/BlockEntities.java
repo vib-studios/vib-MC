@@ -1,7 +1,5 @@
 package net.vibmc.world;
 
-import com.github.retrooper.packetevents.protocol.item.ItemStack;
-import net.vibmc.crafting.CraftingGrid;
 import net.vibmc.inventory.Inventory;
 
 import java.util.Map;
@@ -16,7 +14,6 @@ public final class BlockEntities {
 
     private final Map<Long, Inventory> containers = new ConcurrentHashMap<>();
     private final Map<Long, Furnace> furnaces = new ConcurrentHashMap<>();
-    private final Map<Long, CraftingGrid> craftingTables = new ConcurrentHashMap<>();
 
     /** The container at a position, created on first use. */
     public Inventory container(int x, int y, int z, String title, int size) {
@@ -27,22 +24,10 @@ public final class BlockEntities {
         return containers.get(pack(x, y, z));
     }
 
-    /** The persistent 3x3 grid inside a placed crafting table. */
-    public CraftingGrid craftingTable(int x, int y, int z) {
-        return craftingTables.computeIfAbsent(pack(x, y, z), key -> new CraftingGrid(3));
-    }
-
     /** Drops the container when its block is broken. Returns what it held, or null. */
     public Inventory remove(int x, int y, int z) {
-        long position = pack(x, y, z);
-        Furnace furnace = furnaces.remove(position);
-        Inventory removed = containers.remove(position);
-        CraftingGrid table = craftingTables.remove(position);
-        if (table != null) {
-            Inventory contents = new Inventory("Crafting Table", 9);
-            for (ItemStack stack : table.clearAndCollect()) contents.addItem(stack);
-            return contents;
-        }
+        Furnace furnace = furnaces.remove(pack(x, y, z));
+        Inventory removed = containers.remove(pack(x, y, z));
         if (furnace != null && removed == null) return furnace.slots();
         return removed;
     }
@@ -60,10 +45,6 @@ public final class BlockEntities {
         return furnaces;
     }
 
-    public Map<Long, CraftingGrid> allCraftingTables() {
-        return craftingTables;
-    }
-
     /** Advances every furnace in this world. */
     public void tick(World world) {
         for (Map.Entry<Long, Furnace> entry : furnaces.entrySet()) {
@@ -74,7 +55,6 @@ public final class BlockEntities {
     public void clear() {
         containers.clear();
         furnaces.clear();
-        craftingTables.clear();
     }
 
     public static long pack(int x, int y, int z) {

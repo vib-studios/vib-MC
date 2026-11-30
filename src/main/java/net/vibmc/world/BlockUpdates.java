@@ -1,14 +1,12 @@
 package net.vibmc.world;
-import com.github.retrooper.packetevents.protocol.world.states.type.StateValue;
-import com.github.retrooper.packetevents.protocol.world.states.defaulttags.BlockTags;
 
 import com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState;
-import net.vibmc.entity.mob.PrimedTntEntity;
+import com.github.retrooper.packetevents.protocol.world.states.type.StateTypes;
 
 import java.util.Queue;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Deferred neighbour updates: falling sand, flowing fluids, decaying leaves, and blocks that
@@ -38,8 +36,7 @@ public final class BlockUpdates {
 
     private final World world;
     private final Queue<long[]> pending = new ConcurrentLinkedQueue<>();
-    private final ConcurrentHashMap<Long, Long> queued = new ConcurrentHashMap<>();
-    private final AtomicInteger queuedCount = new AtomicInteger();
+    private final Set<Long> queued = ConcurrentHashMap.newKeySet();
     private volatile long tick;
 
     BlockUpdates(World world) {
@@ -48,21 +45,10 @@ public final class BlockUpdates {
 
     /** Queues a position for re-evaluation in {@code delay} ticks. */
     public void schedule(int x, int y, int z, int delay) {
-        if (y < world.getMinY() || y >= world.getMaxY()) return;
+        if (y < 0 || y >= 256) return;
         long packed = pack(x, y, z);
-        long dueTick = tick + Math.max(1, delay);
-        Long previous = queued.putIfAbsent(packed, dueTick);
-        if (previous != null) {
-            if (previous <= dueTick) return;
-            if (!queued.replace(packed, previous, dueTick)) return;
-        } else {
-            if (queuedCount.incrementAndGet() > MAX_PENDING) {
-                queued.remove(packed, dueTick);
-                queuedCount.decrementAndGet();
-                return;
-            }
-        }
-        pending.add(new long[]{packed, dueTick});
+        if (queued.size() >= MAX_PENDING || !queued.add(packed)) return;
+        pending.add(new long[]{packed, tick + Math.max(1, delay)});
     }
 
     /** Queues the changed block and everything touching it. */
@@ -80,20 +66,15 @@ public final class BlockUpdates {
         while (budget > 0 && deferred < size) {
             long[] entry = pending.poll();
             if (entry == null) break;
-            long packed = entry[0];
-            long dueTick = entry[1];
-            Long scheduled = queued.get(packed);
-            if (scheduled == null || scheduled != dueTick) continue;
-            if (dueTick > currentTick) {
+            if (entry[1] > currentTick) {
                 pending.add(entry);
                 deferred++;
                 continue;
             }
-            if (!queued.remove(packed, dueTick)) continue;
-            queuedCount.decrementAndGet();
+            queued.remove(entry[0]);
             budget--;
             try {
-                apply(unpackX(packed), unpackY(packed), unpackZ(packed));
+                apply(unpackX(entry[0]), unpackY(entry[0]), unpackZ(entry[0]));
             } catch (RuntimeException error) {
                 net.vibmc.server.VibMC server = net.vibmc.server.VibMC.getInstance();
                 if (server != null) server.getLogger().warn("Block update failed: %s", error);
@@ -103,58 +84,20 @@ public final class BlockUpdates {
 
     private void apply(int x, int y, int z) {
         WrappedBlockState state = world.getBlockAt(x, y, z);
-        if (Blocks.same(state, Blocks.state("air"))) return;
-        if (FallingBlocks.isFalling(state)) { applyGravity(state, x, y, z); return; }
-        if ((state != null && state.isFluid())) { applyFluid(state, x, y, z); return; }
-        if (Blocks.inTag(state, BlockTags.LEAVES)) { applyLeafDecay(x, y, z); return; }
+        if (Blocks.same(state, Blocks.AIR)) return;
+        if (Blocks.isGravityAffected(state)) { applyGravity(state, x, y, z); return; }
+        if (Blocks.isFluid(state)) { applyFluid(state, x, y, z); return; }
+        if (state.getType() == StateTypes.OAK_LEAVES) { applyLeafDecay(x, y, z); return; }
         if (needsSupport(state) && !isSupported(state, x, y, z)) breakNaturally(state, x, y, z);
     }
 
-    /** Detonates a primed-TNT entity and takes nearby breakable blocks with it. */
-    public static void explode(World world, int x, int y, int z) {
-        world.setBlockAndUpdate(x, y, z, Blocks.state("air"));
-        Effects.sound(world, x + 0.5, y + 0.5, z + 0.5,
-                com.github.retrooper.packetevents.protocol.sound.Sounds.ENTITY_GENERIC_EXPLODE,
-                com.github.retrooper.packetevents.protocol.sound.SoundCategory.HOSTILE, 1.2f, 0.8f);
-        for (int dx = -3; dx <= 3; dx++) {
-            for (int dy = -3; dy <= 3; dy++) {
-                for (int dz = -3; dz <= 3; dz++) {
-                    if (dx * dx + dy * dy + dz * dz > 12) continue;
-                    int bx = x + dx, by = y + dy, bz = z + dz;
-                    WrappedBlockState state = world.getBlockAt(bx, by, bz);
-                    if (state == null || Blocks.inTag(state, BlockTags.AIR) || (state != null && state.isFluid())
-                            || Blocks.isNamed(state, "bedrock") || Blocks.isNamed(state, "end_portal")
-                            || Blocks.isNamed(state, "nether_portal")) continue;
-                    if (Blocks.isNamed(state, "tnt")) {
-                        // Explosions prime nearby TNT rather than knocking it loose as an item.
-                        PrimedTntEntity.prime(world, bx, by, bz, PrimedTntEntity.CHAIN_FUSE_TICKS);
-                        continue;
-                    }
-                    BlockInteractionService.dropContainerContents(world, bx, by, bz);
-                    BlockDrops.spawnDrop(world, bx, by, bz, state, null, null);
-                    world.setBlockAndUpdate(bx, by, bz, Blocks.state("air"));
-                }
-            }
-        }
-    }
-
-    /** FallingBlock families drop until they land; concrete powder hardens in fluids. */
+    /** Sand and gravel drop until they land on something. */
     private void applyGravity(WrappedBlockState state, int x, int y, int z) {
-        if (y <= world.getMinY()) return;
+        if (y <= 0) return;
         WrappedBlockState below = world.getBlockAt(x, y - 1, z);
-        if (!Blocks.inTag(below, BlockTags.REPLACEABLE)) return;
-        if (FallingBlocks.isConcretePowder(state) && below != null && below.isFluid()) {
-            WrappedBlockState hardened = FallingBlocks.hardened(state);
-            if (hardened != null) {
-                world.setBlockAndUpdate(x, y, z, hardened);
-                return;
-            }
-        }
-        world.setBlockAndUpdate(x, y, z, Blocks.state("air"));
+        if (!Blocks.isReplaceable(below)) return;
+        world.setBlockAndUpdate(x, y, z, Blocks.AIR);
         world.setBlockAndUpdate(x, y - 1, z, state);
-        // A falling block is itself scheduled so it keeps dropping instead of stopping after
-        // a single block of travel.
-        schedule(x, y - 1, z, 1);
     }
 
     /**
@@ -162,27 +105,27 @@ public final class BlockUpdates {
      * nothing upstream is feeding it. Source blocks (level 0) never drain.
      */
     private void applyFluid(WrappedBlockState fluid, int x, int y, int z) {
-        boolean water = Blocks.isNamed(fluid, "water");
+        boolean water = Blocks.isWater(fluid);
         int maxSpread = water ? WATER_MAX_SPREAD : LAVA_MAX_SPREAD;
         int delay = water ? 5 : 15;
-        int level = fluidLevelOf(fluid);
+        int level = Blocks.fluidLevel(fluid);
         boolean source = level == 0;
         int effective = level >= FALLING ? 0 : level;
 
         if (!source && !isFed(fluid, level, x, y, z)) {
-            world.setBlockAndUpdate(x, y, z, Blocks.state("air"));
+            world.setBlockAndUpdate(x, y, z, Blocks.AIR);
             return;
         }
-        WrappedBlockState below = y > 0 ? world.getBlockAt(x, y - 1, z) : Blocks.state("air");
+        WrappedBlockState below = y > 0 ? world.getBlockAt(x, y - 1, z) : Blocks.AIR;
         // Water pouring onto lava makes cobblestone; lava meeting water makes stone. This
         // must run before the generic falling branch, which would otherwise overwrite the
         // other fluid because fluids count as replaceable.
-        if (y > world.getMinY() && (below != null && below.isFluid()) && !sameFluid(fluid, below)) {
-            world.setBlockAndUpdate(x, y - 1, z, water ? Blocks.state("cobblestone") : Blocks.state("stone"));
+        if (y > 0 && Blocks.isFluid(below) && !sameFluid(fluid, below)) {
+            world.setBlockAndUpdate(x, y - 1, z, water ? Blocks.COBBLESTONE : Blocks.STONE);
             return;
         }
-        if (y > world.getMinY() && Blocks.inTag(below, BlockTags.REPLACEABLE) && !sameFluid(fluid, below)) {
-            world.setBlockAndUpdate(x, y - 1, z, fluidWithLevel(fluid, FALLING));
+        if (y > 0 && Blocks.isReplaceable(below) && !sameFluid(fluid, below)) {
+            world.setBlockAndUpdate(x, y - 1, z, Blocks.fluidAt(fluid, FALLING));
             schedule(x, y - 1, z, delay);
             return;
         }
@@ -191,30 +134,30 @@ public final class BlockUpdates {
             int nx = x + offset[0], nz = z + offset[1];
             WrappedBlockState neighbour = world.getBlockAt(nx, y, nz);
             if (sameFluid(fluid, neighbour)) {
-                if (fluidLevelOf(neighbour) > effective + 1) {
-                    world.setBlockAndUpdate(nx, y, nz, fluidWithLevel(fluid, effective + 1));
+                if (Blocks.fluidLevel(neighbour) > effective + 1) {
+                    world.setBlockAndUpdate(nx, y, nz, Blocks.fluidAt(fluid, effective + 1));
                     schedule(nx, y, nz, delay);
                 }
                 continue;
             }
-            if ((neighbour != null && neighbour.isFluid())) {
-                world.setBlockAndUpdate(nx, y, nz, water ? Blocks.state("cobblestone") : Blocks.state("stone"));
+            if (Blocks.isFluid(neighbour)) {
+                world.setBlockAndUpdate(nx, y, nz, water ? Blocks.COBBLESTONE : Blocks.STONE);
                 continue;
             }
-            if (!Blocks.inTag(neighbour, BlockTags.REPLACEABLE)) continue;
-            world.setBlockAndUpdate(nx, y, nz, fluidWithLevel(fluid, effective + 1));
+            if (!Blocks.isReplaceable(neighbour)) continue;
+            world.setBlockAndUpdate(nx, y, nz, Blocks.fluidAt(fluid, effective + 1));
             schedule(nx, y, nz, delay);
         }
     }
 
     /** A flowing block survives while fed from above or by a shallower neighbour. */
     private boolean isFed(WrappedBlockState fluid, int level, int x, int y, int z) {
-        if (y < world.getMaxY() && sameFluid(fluid, world.getBlockAt(x, y + 1, z))) return true;
+        if (y < 255 && sameFluid(fluid, world.getBlockAt(x, y + 1, z))) return true;
         int effective = level >= FALLING ? 0 : level;
         for (int[] offset : HORIZONTAL) {
             WrappedBlockState neighbour = world.getBlockAt(x + offset[0], y, z + offset[1]);
             if (!sameFluid(fluid, neighbour)) continue;
-            int neighbourLevel = fluidLevelOf(neighbour);
+            int neighbourLevel = Blocks.fluidLevel(neighbour);
             if (neighbourLevel < FALLING && neighbourLevel < effective) return true;
         }
         return false;
@@ -226,79 +169,39 @@ public final class BlockUpdates {
 
     /** Leaves cut off from a log decay away. */
     private void applyLeafDecay(int x, int y, int z) {
-        WrappedBlockState leaf = world.getBlockAt(x, y, z);
-        if (!Blocks.inTag(leaf, BlockTags.LEAVES)) return;
         for (int dx = -LEAF_SUPPORT_RADIUS; dx <= LEAF_SUPPORT_RADIUS; dx++) {
             for (int dy = -LEAF_SUPPORT_RADIUS; dy <= LEAF_SUPPORT_RADIUS; dy++) {
                 for (int dz = -LEAF_SUPPORT_RADIUS; dz <= LEAF_SUPPORT_RADIUS; dz++) {
-                    if (Blocks.inTag(world.getBlockAt(x + dx, y + dy, z + dz), BlockTags.LOGS)) return;
+                    if (Blocks.same(world.getBlockAt(x + dx, y + dy, z + dz), Blocks.WOOD)) return;
                 }
             }
         }
-        breakNaturally(leaf, x, y, z);
+        breakNaturally(Blocks.LEAVES, x, y, z);
     }
 
     private static boolean needsSupport(WrappedBlockState state) {
-        if (state == null) return false;
-        String name = state.getType().getName();
-        return Blocks.isNamed(state, "cactus") || Blocks.same(state, Blocks.state("dead_bush"))
-                || Blocks.inTag(state, BlockTags.SAPLINGS)
-                || (name.endsWith("_door") && !name.contains("trapdoor"));
+        return Blocks.same(state, Blocks.CACTUS) || Blocks.same(state, Blocks.DEAD_BUSH)
+                || state.getType() == StateTypes.OAK_SAPLING;
     }
 
     /** Cacti additionally refuse to stand against a solid neighbour, as in vanilla. */
     private boolean isSupported(WrappedBlockState state, int x, int y, int z) {
-        if (y <= world.getMinY()) return false;
+        if (y <= 0) return false;
         WrappedBlockState below = world.getBlockAt(x, y - 1, z);
-        String name = state.getType().getName();
-        if (name.endsWith("_door") && !name.contains("trapdoor")) {
-            com.github.retrooper.packetevents.protocol.world.states.enums.Half doorHalf =
-                    state.hasProperty(com.github.retrooper.packetevents.protocol.world.states.type.StateValue.HALF)
-                            ? state.getHalf() : com.github.retrooper.packetevents.protocol.world.states.enums.Half.LOWER;
-            if (doorHalf == com.github.retrooper.packetevents.protocol.world.states.enums.Half.UPPER) {
-                return below != null && below.getType() == state.getType()
-                        && below.hasProperty(com.github.retrooper.packetevents.protocol.world.states.type.StateValue.HALF)
-                        && below.getHalf() == com.github.retrooper.packetevents.protocol.world.states.enums.Half.LOWER;
-            }
-            return blocksMovement(below);
-        }
-        if (Blocks.isNamed(state, "cactus")) {
-            if (!Blocks.same(below, Blocks.state("sand")) && !Blocks.isNamed(below, "cactus")) return false;
+        if (Blocks.same(state, Blocks.CACTUS)) {
+            if (!Blocks.same(below, Blocks.SAND) && !Blocks.same(below, Blocks.CACTUS)) return false;
             for (int[] offset : HORIZONTAL) {
-                if (blocksMovement(world.getBlockAt(x + offset[0], y, z + offset[1]))) return false;
+                if (Blocks.isSolid(world.getBlockAt(x + offset[0], y, z + offset[1]))) return false;
             }
             return true;
         }
-        return blocksMovement(below);
+        return Blocks.isSolid(below);
     }
 
     private void breakNaturally(WrappedBlockState state, int x, int y, int z) {
-        String name = state == null ? "" : state.getType().getName();
-        if (name.endsWith("_door") && !name.contains("trapdoor")) {
-            com.github.retrooper.packetevents.protocol.world.states.enums.Half doorHalf =
-                    state.hasProperty(com.github.retrooper.packetevents.protocol.world.states.type.StateValue.HALF)
-                            ? state.getHalf() : com.github.retrooper.packetevents.protocol.world.states.enums.Half.LOWER;
-            int lowerY = doorHalf == com.github.retrooper.packetevents.protocol.world.states.enums.Half.UPPER ? y - 1 : y;
-            int upperY = lowerY + 1;
-            WrappedBlockState lower = world.getBlockAt(x, lowerY, z);
-            WrappedBlockState upper = world.getBlockAt(x, upperY, z);
-            boolean lowerDoor = lower != null && lower.getType() == state.getType() && name.endsWith("_door");
-            boolean upperDoor = upper != null && upper.getType() == state.getType() && name.endsWith("_door");
-            if (lowerDoor) world.setBlockAndUpdate(x, lowerY, z, Blocks.state("air"));
-            if (upperDoor) world.setBlockAndUpdate(x, upperY, z, Blocks.state("air"));
-            if (lowerDoor || upperDoor) {
-                BlockDrops.spawnDrop(world, x, lowerY, z, lowerDoor ? lower : upper, null, null);
-                Effects.blockBreak(world, x, lowerY, z, lowerDoor ? lower : upper);
-                if (lowerDoor && upperDoor) Effects.blockBreak(world, x, upperY, z, upper);
-            }
-            return;
-        }
-        BlockDrops.spawnDrop(world, x, y, z, state, null, null);
-        world.setBlockAndUpdate(x, y, z, Blocks.state("air"));
+        world.setBlockAndUpdate(x, y, z, Blocks.AIR);
         Effects.blockBreak(world, x, y, z, state);
     }
-
-
 
     private static long pack(int x, int y, int z) {
         return ((long) (x & 0x3ffffff) << 38) | ((long) (y & 0xfff) << 26) | (z & 0x3ffffff);
@@ -312,21 +215,4 @@ public final class BlockUpdates {
         int mask = 1 << (bits - 1);
         return (value & (mask - 1)) - (value & mask);
     }
-
-    private static boolean blocksMovement(WrappedBlockState state) {
-        return state != null && state.getType() != null && state.getType().isBlocking();
-    }
-
-
-    private static int fluidLevelOf(WrappedBlockState state) {
-        return state != null && state.hasProperty(StateValue.LEVEL) ? state.getLevel() : 0;
-    }
-
-
-    private static WrappedBlockState fluidWithLevel(WrappedBlockState fluid, int level) {
-        WrappedBlockState copy = fluid.clone();
-        copy.setLevel(Math.max(0, Math.min(15, level)));
-        return copy;
-    }
-
 }

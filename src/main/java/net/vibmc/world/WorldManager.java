@@ -1,6 +1,5 @@
 package net.vibmc.world;
 
-import net.vibmc.entity.mob.MobManager;
 import net.vibmc.server.ServerConfig;
 import net.vibmc.server.VibMC;
 import net.vibmc.server.util.Logger;
@@ -15,20 +14,6 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class WorldManager {
-    /** Counts what a full save actually wrote, so callers can report entity data too. */
-    public static final class SaveResult {
-        private final int chunks;
-        private final int entities;
-
-        private SaveResult(int chunks, int entities) {
-            this.chunks = chunks;
-            this.entities = entities;
-        }
-
-        public int chunks() { return chunks; }
-        public int entities() { return entities; }
-    }
-
     private final Map<String, World> worlds = new ConcurrentHashMap<>();
     private final World mainWorld;
     private final World netherWorld;
@@ -37,22 +22,18 @@ public final class WorldManager {
     public WorldManager(ServerConfig config) {
         Long configuredSeed = config.configuredSeed();
         long newSeed = configuredSeed == null ? new SecureRandom().nextLong() : configuredSeed;
-        this.mainWorld = loadWorld(config.worldName(), WorldEnvironment.OVERWORLD, newSeed, configuredSeed,
-                config.generateStructures(), config.levelType());
+        this.mainWorld = loadWorld(config.worldName(), WorldEnvironment.OVERWORLD, newSeed, configuredSeed);
         worlds.put(mainWorld.name(), mainWorld);
 
         this.netherWorld = config.allowNether()
-                ? loadWorld(config.worldName() + "_nether", WorldEnvironment.NETHER, mainWorld.seed(), null,
-                config.generateStructures(), "default") : null;
+                ? loadWorld(config.worldName() + "_nether", WorldEnvironment.NETHER, mainWorld.seed(), null) : null;
         this.endWorld = config.allowEnd()
-                ? loadWorld(config.worldName() + "_the_end", WorldEnvironment.END, mainWorld.seed(), null,
-                config.generateStructures(), "default") : null;
+                ? loadWorld(config.worldName() + "_the_end", WorldEnvironment.END, mainWorld.seed(), null) : null;
         if (netherWorld != null) worlds.put(netherWorld.name(), netherWorld);
         if (endWorld != null) worlds.put(endWorld.name(), endWorld);
     }
 
-    private World loadWorld(String name, WorldEnvironment environment, long newSeed, Long configuredSeed,
-                            boolean generateStructures, String levelType) {
+    private World loadWorld(String name, WorldEnvironment environment, long newSeed, Long configuredSeed) {
         WorldStorage storage = new WorldStorage(name);
         try {
             storage.prepare();
@@ -70,23 +51,12 @@ public final class WorldManager {
                             configuredSeed, restored.seed());
                 }
                 seed = restored.seed();
-            } catch (IOException | RuntimeException e) {
-                String quarantineDetail;
-                try {
-                    java.nio.file.Path quarantined = storage.quarantineCorruptLevelData();
-                    quarantineDetail = "quarantined to " + quarantined;
-                } catch (IOException quarantineError) {
-                    quarantineDetail = "quarantine failed: " + quarantineError.getMessage();
-                }
-                String message = "Could not read " + storage.worldDir().resolve("level.dat")
-                        + ": " + e.getMessage() + " (" + quarantineDetail + ")";
-                warn("%s", message);
-                throw new IllegalStateException(message + ". Refusing to overwrite with a new seed; "
-                        + "restore the backup or remove it after explicit recovery.", e);
+            } catch (IOException e) {
+                warn("Could not read %s: %s", storage.worldDir().resolve("level.dat"), e.getMessage());
             }
         }
 
-        World world = new World(seed, name, storage, environment, generateStructures, levelType);
+        World world = new World(seed, name, storage, environment);
         try {
             storage.readContainers(world.blockEntities());
         } catch (IOException e) {
@@ -95,22 +65,13 @@ public final class WorldManager {
         if (restored != null) {
             world.setWorldTime(restored.worldTime());
             world.setTimeOfDay(restored.timeOfDay());
-            String weather = restored.weather();
-            try {
-                world.weatherSystem().setWeather(weather);
-            } catch (IllegalArgumentException e) {
-                warn("Invalid saved weather '%s' for '%s', defaulting to clear", weather, name);
-                world.weatherSystem().setWeather("clear");
-            }
+            world.weatherSystem().setWeather(restored.weather());
             info("Loaded %s world '%s' (seed %d)", environment, name, seed);
         } else {
             try {
                 storage.writeLevel(new LevelData(seed, 0L, world.getDayTime(), "clear"));
             } catch (IOException e) {
-                String message = "Could not write initial level data for '" + name + "': " + e.getMessage();
-                warn("%s", message);
-                throw new IllegalStateException(message
-                        + ". Refusing to continue with an unpersisted seed.", e);
+                warn("Could not write initial level data for '%s': %s", name, e);
             }
             info("Created %s world '%s' with seed %d", environment, name, seed);
         }
@@ -124,46 +85,23 @@ public final class WorldManager {
     public void addWorld(World world) { worlds.put(world.name(), world); }
     public Collection<World> getWorlds() { return Collections.unmodifiableCollection(worlds.values()); }
 
-    /** Restores persisted mobs and item drops once the server's MobManager exists. */
-    public int restoreEntities(MobManager mobManager) {
-        int restored = 0;
-        for (World world : worlds.values()) {
-            try {
-                restored += mobManager.restoreEntities(world);
-            } catch (IOException | RuntimeException e) {
-                warn("Could not read entities for '%s': %s", world.name(), e.getMessage());
-            }
-        }
-        return restored;
-    }
-
-    public SaveResult saveAll() {
-        int chunks = 0;
-        int entities = 0;
+    public int saveAll() {
+        int written = 0;
         for (World world : worlds.values()) {
             try {
                 world.storage().writeLevel(new LevelData(world.seed(), world.getWorldTime(),
                         world.getDayTime(), world.weatherSystem().weather()));
-            } catch (Exception e) {
+            } catch (IOException e) {
                 warn("Failed to save level data for '%s': %s", world.name(), e);
             }
             try {
                 world.storage().writeContainers(world.blockEntities());
-            } catch (Exception e) {
+            } catch (IOException e) {
                 warn("Failed to save containers for '%s': %s", world.name(), e);
             }
-            try {
-                entities += world.storage().writeEntities(world.getEntities());
-            } catch (Exception e) {
-                warn("Failed to save entities for '%s': %s", world.name(), e);
-            }
-            try {
-                chunks += world.chunkManager().saveAll();
-            } catch (Exception e) {
-                warn("Failed to save chunks for '%s': %s", world.name(), e);
-            }
+            written += world.chunkManager().saveAll();
         }
-        return new SaveResult(chunks, entities);
+        return written;
     }
 
     public int getUnsavedChunkCount() {

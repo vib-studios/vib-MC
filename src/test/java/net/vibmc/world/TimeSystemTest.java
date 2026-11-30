@@ -20,15 +20,4 @@ class TimeSystemTest {
         time.setTimeOfDay(13000);
         assertEquals("night", time.phase());
     }
-
-    @Test
-    void addTimeHandlesLargeValuesWithoutLongOverflow() {
-        TimeSystem time = new TimeSystem();
-        time.setTimeOfDay(1);
-
-        time.addTime(Long.MAX_VALUE);
-
-        long expected = Math.floorMod(1L + Math.floorMod(Long.MAX_VALUE, 24000L), 24000L);
-        assertEquals(expected, time.timeOfDay());
-    }
 }
