@@ -15,6 +15,15 @@ public abstract class Command {
 
     public abstract boolean execute(CommandSender sender, String[] args);
 
+    public boolean execute(CommandSender sender, String[] args, String rawArgs) {
+        return execute(sender, args);
+    }
+
+    /** If true, CommandManager passes the raw argument tail as a single args element, preserving spaces. */
+    public boolean wantsRawArgs() {
+        return false;
+    }
+
     public String getName() {
         return name;
     }

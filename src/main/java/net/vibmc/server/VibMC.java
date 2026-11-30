@@ -22,6 +22,7 @@ public final class VibMC {
     private final WorldManager worldManager;
     private final PluginManager pluginManager;
     private final PlayerManager playerManager;
+    private final net.vibmc.entity.mob.MobManager mobManager;
     private final NetworkServer networkServer;
     private final CommandManager commandManager;
     private final OperatorManager operatorManager;
@@ -33,6 +34,7 @@ public final class VibMC {
 
     private volatile boolean automaticSaving = true;
     private final Queue<Runnable> mainThreadTasks = new ConcurrentLinkedQueue<>();
+    private final Queue<Runnable> criticalMainThreadTasks = new ConcurrentLinkedQueue<>();
     private final AtomicInteger queuedMainThreadTaskCount = new AtomicInteger();
     private volatile Thread tickThread;
     private long tickCounter;
@@ -48,17 +50,22 @@ public final class VibMC {
         }
         if (config.generateStructures()) {
             try {
-                net.vibmc.world.structure.StructureRegistry.reload();
+                net.vibmc.world.gen.vanilla.structure.VanillaStructureRegistry.reload();
+                net.vibmc.world.gen.vanilla.feature.VanillaFeatureRegistry.reload();
             } catch (IOException e) {
-                logger.warn("Could not load structure templates: %s", e);
-                net.vibmc.world.structure.StructureRegistry.clear();
+                logger.warn("Could not load vanilla structure/feature data: %s", e);
+                net.vibmc.world.gen.vanilla.structure.VanillaStructureRegistry.clear();
+                net.vibmc.world.gen.vanilla.feature.VanillaFeatureRegistry.clear();
             }
         } else {
-            net.vibmc.world.structure.StructureRegistry.clear();
+            net.vibmc.world.gen.vanilla.structure.VanillaStructureRegistry.clear();
+            net.vibmc.world.gen.vanilla.feature.VanillaFeatureRegistry.clear();
         }
         this.worldManager = new WorldManager(config);
         this.pluginManager = new PluginManager();
         this.playerManager = new PlayerManager();
+        this.mobManager = new net.vibmc.entity.mob.MobManager();
+        this.worldManager.restoreEntities(this.mobManager);
         this.networkServer = new NetworkServer();
         this.operatorManager = new OperatorManager(java.nio.file.Paths.get("ops.json"));
         this.commandManager = new CommandManager();
@@ -75,8 +82,15 @@ public final class VibMC {
             if (config.useLegacyProxyForwarding() && !config.onlineMode()) {
                 throw new IOException("proxy-mode=legacy requires online-mode=true");
             }
-            net.vibmc.registry.MinecraftDataRegistry.initialize();
+            // Registry data now comes from PacketEvents versioned registries + ViaVersion mappings NBT
+            // read via PacketEvents NBT reader (ViaMappings). No minecraft-data initialization needed.
             net.vibmc.network.packetevents.PacketEventsRuntime.initialize();
+            // Preload block connections (fences, walls, panes, etc.) from ViaVersion Mappings JSON
+            try {
+                net.vibmc.world.BlockConnections.get();
+            } catch (Exception ex) {
+                System.err.println("Failed to preload BlockConnections: " + ex);
+            }
             new VibMC(config).start();
         } catch (IOException e) {
             System.err.println("Unable to start vib-MC: " + e.getMessage());
@@ -127,9 +141,7 @@ public final class VibMC {
                 worldManager.getMainWorld().seed());
 
         try {
-            while (running) {
-                Thread.sleep(200);
-            }
+            tickThread.join();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } finally {
@@ -150,14 +162,16 @@ public final class VibMC {
                     world.tick(tickCounter);
                 }
                 playerManager.tickAll();
+                mobManager.tick();
                 networkServer.tick();
                 pluginManager.fireTickEnd();
 
                 if (automaticSaving && autosaveInterval > 0 && tickCounter % autosaveInterval == 0) {
-                    int saved = worldManager.saveAll();
+                    net.vibmc.world.WorldManager.SaveResult saved = worldManager.saveAll();
                     int playersSaved = playerManager.saveAllPlayers();
-                    if (saved > 0 || playersSaved > 0) {
-                        logger.info("Autosaved %d chunk(s) and %d player(s)", saved, playersSaved);
+                    if (saved.chunks() > 0 || saved.entities() > 0 || playersSaved > 0) {
+                        logger.info("Autosaved %d chunk(s), %d entity record(s), and %d player(s)",
+                                saved.chunks(), saved.entities(), playersSaved);
                     }
                 }
                 if (tickCounter % 100 == 0) {
@@ -189,8 +203,22 @@ public final class VibMC {
     public boolean executeOnMainThread(Runnable task) {
         if (task == null) throw new IllegalArgumentException("task cannot be null");
         Thread authoritativeThread = tickThread;
-        if (Thread.currentThread() == authoritativeThread || (authoritativeThread == null && !running)) {
+        if (Thread.currentThread() == authoritativeThread) {
             task.run();
+            return true;
+        }
+        if (!running) {
+            // During shutdown, queue instead of running inline on arbitrary Netty threads.
+            // The shutdown thread drains deterministically so disconnect/save callbacks cannot
+            // race each other or the final world save.
+            int queued = queuedMainThreadTaskCount.incrementAndGet();
+            if (queued > MAX_QUEUED_MAIN_THREAD_TASKS) {
+                queuedMainThreadTaskCount.decrementAndGet();
+                logger.warn("Rejected a main-thread task because the queue reached %d entries",
+                        MAX_QUEUED_MAIN_THREAD_TASKS);
+                return false;
+            }
+            mainThreadTasks.add(task);
             return true;
         }
         int queued = queuedMainThreadTaskCount.incrementAndGet();
@@ -204,13 +232,37 @@ public final class VibMC {
         return true;
     }
 
+    /**
+     * Runs cleanup that must not be dropped when the normal main-thread queue is saturated.
+     * Disconnect and shutdown-critical state transitions use this path so players do not remain
+     * in authoritative collections after the network side has gone away.
+     */
+    public boolean executeCriticalOnMainThread(Runnable task) {
+        if (task == null) throw new IllegalArgumentException("task cannot be null");
+        Thread authoritativeThread = tickThread;
+        if (Thread.currentThread() == authoritativeThread) {
+            task.run();
+            return true;
+        }
+        if (!running) {
+            // During shutdown, queue for deterministic drain on the shutdown thread.
+            queuedMainThreadTaskCount.incrementAndGet();
+            criticalMainThreadTasks.add(task);
+            return true;
+        }
+        queuedMainThreadTaskCount.incrementAndGet();
+        criticalMainThreadTasks.add(task);
+        return true;
+    }
+
     public boolean isMainThread() {
         return Thread.currentThread() == tickThread;
     }
 
     private void drainMainThreadTasks(int maximum) {
         for (int completed = 0; completed < maximum; completed++) {
-            Runnable task = mainThreadTasks.poll();
+            Runnable task = criticalMainThreadTasks.poll();
+            if (task == null) task = mainThreadTasks.poll();
             if (task == null) return;
             queuedMainThreadTaskCount.decrementAndGet();
             try {
@@ -237,24 +289,23 @@ public final class VibMC {
                 Thread.currentThread().interrupt();
             }
         }
-        // The tick thread is stopped; complete work accepted before shutdown on this single
-        // shutdown thread before network close callbacks perform their final cleanup.
-        drainMainThreadTasks(Integer.MAX_VALUE);
+        // The tick thread is stopped; keep the shutdown thread as the sole drain owner so
+        // disconnect callbacks queued during network shutdown run deterministically before the
+        // final save pass.
         tickThread = null;
+        drainMainThreadTasks(Integer.MAX_VALUE);
 
         networkServer.stop();
+        drainMainThreadTasks(Integer.MAX_VALUE);
         net.vibmc.network.packetevents.PacketEventsRuntime.terminate();
         if (pluginsEnabled) {
             pluginManager.onDisable();
             pluginsEnabled = false;
         }
-        if (automaticSaving) {
-            int saved = worldManager.saveAll();
-            logger.info("Saved %d chunk(s) to %s", saved,
-                    worldManager.getMainWorld().storage().worldDir());
-        } else {
-            logger.warn("Automatic saving is disabled; shutdown did not save pending changes");
-        }
+        int playersSaved = playerManager.saveAllPlayers();
+        net.vibmc.world.WorldManager.SaveResult saved = worldManager.saveAll();
+        logger.info("Saved %d chunk(s), %d entity record(s), and %d player(s) to %s", saved.chunks(),
+                saved.entities(), playersSaved, worldManager.getMainWorld().storage().worldDir());
         logger.info("vib-MC stopped");
     }
 
@@ -264,6 +315,7 @@ public final class VibMC {
     public WorldManager getWorldManager() { return worldManager; }
     public PluginManager getPluginManager() { return pluginManager; }
     public PlayerManager getPlayerManager() { return playerManager; }
+    public net.vibmc.entity.mob.MobManager getMobManager() { return mobManager; }
     public NetworkServer getNetworkServer() { return networkServer; }
     public CommandManager getCommandManager() { return commandManager; }
     public OperatorManager getOperatorManager() { return operatorManager; }

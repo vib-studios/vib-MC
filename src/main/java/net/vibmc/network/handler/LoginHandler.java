@@ -41,7 +41,7 @@ public final class LoginHandler implements PacketHandler {
     }
 
     public void beginLogin(ServerPlayer connection, String requestedUsername) {
-        if (!requestedUsername.matches("[A-Za-z0-9_]{3,16}")) {
+        if (requestedUsername == null || !requestedUsername.matches("[A-Za-z0-9_]{3,16}")) {
             connection.disconnect("Invalid username. Use 3-16 letters, numbers, or underscores.");
             return;
         }
@@ -50,7 +50,10 @@ public final class LoginHandler implements PacketHandler {
             connection.disconnect("A player with that username is already online.");
             return;
         }
-        if (server.getPlayerManager().getOnlineCount() >= server.getConfig().maxPlayers()) {
+        UUID profileUuid = connection.getProfileUuid();
+        boolean bypassLimit = profileUuid != null
+                && server.getOperatorManager().canBypassPlayerLimit(profileUuid);
+        if (!bypassLimit && server.getPlayerManager().getOnlineCount() >= server.getConfig().maxPlayers()) {
             connection.disconnect("The server is full.");
             return;
         }
@@ -80,7 +83,10 @@ public final class LoginHandler implements PacketHandler {
     }
 
     public synchronized void receiveEncryptionResponse(ServerPlayer connection, byte[] secret, byte[] token) {
-        if (verifyToken == null || authenticationStarted) return;
+        if (verifyToken == null || authenticationStarted) {
+            connection.forceClose();
+            return;
+        }
         authenticationStarted = true;
         handleEncryptionResponse(connection, new LoginPacketData(LoginPacketData.Type.ENCRYPTION_RESPONSE, null, secret, token));
     }
@@ -141,6 +147,11 @@ public final class LoginHandler implements PacketHandler {
             connection.disconnect("That authenticated profile is already online.");
             return;
         }
+        if (!server.getOperatorManager().canBypassPlayerLimit(uuid)
+                && server.getPlayerManager().getOnlineCount() >= server.getConfig().maxPlayers()) {
+            connection.disconnect("The server is full.");
+            return;
+        }
         connection.setProfileUuid(uuid);
         connection.getUser().sendPacket(new com.github.retrooper.packetevents.wrapper.login.server.WrapperLoginServerLoginSuccess(
                 connection.getUser().getProfile()));
@@ -160,7 +171,37 @@ public final class LoginHandler implements PacketHandler {
         VibMC server=VibMC.getInstance();
         // PacketEvents finishes inbound state transitions after listener callbacks. Publish on
         // the following event-loop turn, then perform gameplay mutation on the server thread.
-        player.channel().eventLoop().execute(()->server.executeOnMainThread(()->{
+        player.channel().eventLoop().execute(()->handlePublishOnEventLoop(server,player,username,uuid));
+    }
+
+    static void handlePublishOnEventLoop(VibMC server,ServerPlayer player,String username,UUID uuid){
+        handlePublishOnEventLoop(server,player,username,uuid,
+                task->server.executeOnMainThread(task),
+                msg->server.getLogger().warn(msg),
+                player::isOpen,
+                player::disconnect);
+    }
+
+    static void handlePublishOnEventLoop(VibMC server,ServerPlayer player,String username,UUID uuid,
+                                         java.util.function.Function<Runnable,Boolean> execute,
+                                         java.util.function.Consumer<String> warn){
+        handlePublishOnEventLoop(server,player,username,uuid,execute,warn,player::isOpen,player::disconnect);
+    }
+
+    static void handlePublishOnEventLoop(VibMC server,ServerPlayer player,String username,UUID uuid,
+                                         java.util.function.Function<Runnable,Boolean> execute,
+                                         java.util.function.Consumer<String> warn,
+                                         java.util.function.BooleanSupplier isOpen,
+                                         java.util.function.Consumer<String> disconnect){
+        boolean accepted=Boolean.TRUE.equals(execute.apply(()->publishPlayerOnMainThread(server,player,username,uuid)));
+        if(!accepted){
+            warn.accept("Failed to publish player "+username+" on main thread: queue saturated");
+            if(isOpen.getAsBoolean())disconnect.accept("Server overloaded, please retry.");
+        }
+    }
+
+    static void publishPlayerOnMainThread(VibMC server,ServerPlayer player,String username,UUID uuid){
+        try{
             if(!player.isOpen())return;
             if(server.getPlayerManager().getPlayer(uuid)!=null
                     ||server.getPlayerManager().getPlayer(username)!=null){
@@ -171,8 +212,54 @@ public final class LoginHandler implements PacketHandler {
             // Persisted positions are authoritative. Do not relocate on reconnect: doing so
             // would let relogging escape water, lava, falling blocks, or combat situations.
             if(!server.getPlayerManager().restorePlayer(player))player.spawnAtSpawn();
-            server.getPlayerManager().addPlayer(player);
+            if(!server.getPlayerManager().addPlayer(player)){
+                player.disconnect("That player is already online.");
+                return;
+            }
             player.getWorld().addEntity(player);
-        }));
+        }catch(Throwable failure){
+            server.getLogger().warn("Failed to publish player %s (%s) during login: %s",username,uuid,failure);
+            rollbackFailedPublish(server,player,username,uuid);
+            disconnectAfterPublishFailure(player,"Server error during login, please retry.");
+        }
+    }
+
+    private static void rollbackFailedPublish(VibMC server,ServerPlayer player,String username,UUID uuid){
+        try{
+            server.getPlayerManager().rollbackFailedPublish(player);
+        }catch(Throwable ignored){}
+        try{
+            if(player!=null && player.isInWorld() && player.getWorld()!=null){
+                player.getWorld().removeEntity(player);
+            }
+        }catch(Throwable ignored){}
+        try{
+            if(player!=null && player.getUuid()!=null){
+                for(ServerPlayer online:server.getPlayerManager().getOnlinePlayers()){
+                    if(online==player)continue;
+                    try{
+                        if(player.getWorld()!=null && online.getWorld()==player.getWorld()){
+                            online.getUser().sendPacket(new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerDestroyEntities(player.getEntityId()));
+                        }
+                    }catch(Throwable ignored){}
+                    try{
+                        if(online.getUser().getClientVersion().isNewerThanOrEquals(com.github.retrooper.packetevents.protocol.player.ClientVersion.V_1_19_3))
+                            online.getUser().sendPacket(new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerPlayerInfoRemove(player.getUuid()));
+                        else
+                            online.getUser().sendPacket(new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerPlayerInfo(com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerPlayerInfo.Action.REMOVE_PLAYER,new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerPlayerInfo.PlayerData(null,new com.github.retrooper.packetevents.protocol.player.UserProfile(player.getUuid(),""),null,0)));
+                    }catch(Throwable ignored){}
+                }
+            }
+        }catch(Throwable ignored){}
+        try{
+            if(player!=null) net.vibmc.inventory.WindowService.close(player,false);
+        }catch(Throwable ignored){}
+        server.getLogger().warn("Rolled back failed login publish for %s (%s)",username,uuid);
+    }
+
+    private static void disconnectAfterPublishFailure(ServerPlayer player,String reason){
+        try{
+            if(player!=null && player.isOpen()) player.disconnect(reason);
+        }catch(Throwable ignored){}
     }
 }

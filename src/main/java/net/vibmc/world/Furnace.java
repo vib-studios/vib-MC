@@ -44,11 +44,20 @@ public final class Furnace {
         boolean canCook = !result.isEmpty() && fits(result);
 
         if (burnTime == 0 && canCook) {
-            int fuelTicks = Smelting.burnTime(slots.getSlot(FUEL));
+            ItemStack fuelStack = slots.getSlot(FUEL);
+            int fuelTicks = Smelting.burnTime(fuelStack);
             if (fuelTicks > 0) {
                 burnTime = fuelTicks;
                 burnTimeTotal = fuelTicks;
+                com.github.retrooper.packetevents.protocol.item.type.ItemType fuelType = fuelStack.getType();
                 slots.removeItem(FUEL, 1);
+                if (fuelType == com.github.retrooper.packetevents.protocol.item.type.ItemTypes.LAVA_BUCKET) {
+                    slots.setSlot(FUEL, ItemStack.builder()
+                            .type(com.github.retrooper.packetevents.protocol.item.type.ItemTypes.BUCKET)
+                            .amount(1)
+                            .version(com.github.retrooper.packetevents.protocol.player.ClientVersion.V_1_12_2)
+                            .build());
+                }
                 changed = true;
                 slotsChanged = true;
             }
@@ -61,7 +70,9 @@ public final class Furnace {
             }
             changed = true;
         } else if (cookTime > 0) {
-            cookTime = Math.max(0, cookTime - 2);
+            // Vanilla: lit furnace with no valid smelt resets progress immediately;
+            // an unlit furnace winds it down gradually.
+            cookTime = burnTime > 0 ? 0 : Math.max(0, cookTime - 2);
             changed = true;
         }
         if (changed) broadcastProgress(world, position, slotsChanged);
@@ -90,20 +101,43 @@ public final class Furnace {
     /** Window properties 0-3 drive the flame and arrow the client draws. */
     private void broadcastProgress(World world, long position, boolean slotsChanged) {
         VibMC server = VibMC.getInstance();
-        if (server == null) return;
-        for (ServerPlayer player : server.getPlayerManager().getOnlinePlayers()) {
+        Iterable<ServerPlayer> players;
+        if (server != null) {
+            players = server.getPlayerManager().getOnlinePlayers();
+        } else {
+            java.util.List<ServerPlayer> viewers = new java.util.ArrayList<ServerPlayer>();
+            for (net.vibmc.entity.Entity entity : world.getEntities()) {
+                if (entity instanceof ServerPlayer) viewers.add((ServerPlayer) entity);
+            }
+            players = viewers;
+        }
+        ServerPlayer refreshViewer = null;
+        net.vibmc.inventory.WindowSession refreshWindow = null;
+        for (ServerPlayer player : players) {
             net.vibmc.inventory.WindowSession window = player.getOpenWindow();
             if (window == null || player.getWorld() != world) continue;
             if (window.type() != net.vibmc.inventory.WindowSession.Type.FURNACE) continue;
             if (window.blockPosition() != position) continue;
-            sendProperty(player, window.windowId(), 0, burnTime);
-            sendProperty(player, window.windowId(), 1, burnTimeTotal);
-            sendProperty(player, window.windowId(), 2, cookTime);
-            sendProperty(player, window.windowId(), 3, COOK_TIME);
-            // The item slots only move when fuel is consumed or an item finishes smelting;
-            // resending the whole window every tick would be pure waste.
-            if (slotsChanged) net.vibmc.inventory.WindowService.refresh(player);
+            sendProgress(player, window.windowId());
+            if (slotsChanged && refreshViewer == null) {
+                refreshViewer = player;
+                refreshWindow = window;
+            }
         }
+        // The item slots only move when fuel is consumed or an item finishes smelting;
+        // resending the whole window every tick would be pure waste.
+        if (slotsChanged && refreshViewer != null) {
+            net.vibmc.inventory.WindowService.refresh(refreshViewer);
+            net.vibmc.inventory.WindowService.refreshSharedViewers(refreshViewer, refreshWindow);
+        }
+    }
+
+    /** Pushes the current flame and arrow values to one viewer, including when opening the GUI. */
+    public void sendProgress(ServerPlayer player, int windowId) {
+        sendProperty(player, windowId, 0, burnTime);
+        sendProperty(player, windowId, 1, burnTimeTotal);
+        sendProperty(player, windowId, 2, cookTime);
+        sendProperty(player, windowId, 3, COOK_TIME);
     }
 
     private static void sendProperty(ServerPlayer player, int windowId, int property, int value) {

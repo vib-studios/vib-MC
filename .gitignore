@@ -11,6 +11,7 @@
 *.class
 
 # Runtime data
+/eula.txt
 /ops.json
 /structures/
 /world/
@@ -19,5 +20,15 @@
 /plugins/
 /plugins-dev/
 /playerdata/
-/eula.txt
+
+# Generated diagnostics and local runtime scratch
+/javac*.args
+/*.pid
+/pid*.txt
+/fifo.pid*
+/cmd.fifo
+/chat.db
+/logs/
+/META-INF/
+/data/
 

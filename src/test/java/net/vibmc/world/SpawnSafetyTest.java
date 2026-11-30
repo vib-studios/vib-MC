@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class SpawnSafetyTest {
     /** Ocean columns with no dry land for well over a hundred blocks in any direction. */
     private static final long OCEAN_SEED = 42L;
-    private static final int OCEAN_X = -560, OCEAN_Z = -520;
+    private static final int OCEAN_X = -1024, OCEAN_Z = -992;
 
     @Test
     void drySpawnSearchLeavesAnAllOceanNeighbourhood() {
@@ -42,13 +42,13 @@ class SpawnSafetyTest {
         assertTrue(standY > world.getSeaLevel(), "the platform must stand above the water line");
         for (int dx = -1; dx <= 1; dx++) {
             for (int dz = -1; dz <= 1; dz++) {
-                assertFalse(Blocks.same(world.getBlockAt(OCEAN_X + dx, standY, OCEAN_Z + dz), Blocks.WATER),
+                assertFalse(Blocks.same(world.getBlockAt(OCEAN_X + dx, standY, OCEAN_Z + dz), Blocks.state("water")),
                         "the body of the platform must be clear of water");
-                assertFalse(Blocks.same(world.getBlockAt(OCEAN_X + dx, standY + 1, OCEAN_Z + dz), Blocks.WATER),
+                assertFalse(Blocks.same(world.getBlockAt(OCEAN_X + dx, standY + 1, OCEAN_Z + dz), Blocks.state("water")),
                         "head height must be clear of water");
-                assertFalse(Blocks.same(world.getBlockAt(OCEAN_X + dx, standY - 1, OCEAN_Z + dz), Blocks.AIR),
+                assertFalse(Blocks.same(world.getBlockAt(OCEAN_X + dx, standY - 1, OCEAN_Z + dz), Blocks.state("air")),
                         "the platform must be solid underfoot");
-                assertFalse(Blocks.same(world.getBlockAt(OCEAN_X + dx, standY - 1, OCEAN_Z + dz), Blocks.WATER),
+                assertFalse(Blocks.same(world.getBlockAt(OCEAN_X + dx, standY - 1, OCEAN_Z + dz), Blocks.state("water")),
                         "the platform must not be floating on water");
             }
         }

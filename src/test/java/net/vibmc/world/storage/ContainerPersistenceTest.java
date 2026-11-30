@@ -64,6 +64,24 @@ class ContainerPersistenceTest {
     }
 
     @Test
+    void craftingTableGridsRoundTrip(@TempDir Path directory) throws IOException {
+        WorldStorage storage = new WorldStorage(directory.resolve("world").toString());
+        storage.prepare();
+        BlockEntities entities = new BlockEntities();
+        entities.craftingTable(3, 70, -4).setSlot(0, stack(ItemTypes.OAK_PLANKS, 5));
+        entities.craftingTable(3, 70, -4).setSlot(4, stack(ItemTypes.STICK, 2));
+
+        storage.writeContainers(entities);
+
+        BlockEntities restored = new BlockEntities();
+        storage.readContainers(restored);
+        assertEquals(5, restored.craftingTable(3, 70, -4).getSlot(0).getAmount());
+        assertEquals(ItemTypes.STICK, restored.craftingTable(3, 70, -4).getSlot(4).getType());
+        assertTrue(restored.craftingTable(3, 70, -4).getSlot(8).isEmpty(),
+                "unused slots stay empty");
+    }
+
+    @Test
     void negativeCoordinatesArePreserved(@TempDir Path directory) throws IOException {
         WorldStorage storage = new WorldStorage(directory.resolve("world").toString());
         storage.prepare();

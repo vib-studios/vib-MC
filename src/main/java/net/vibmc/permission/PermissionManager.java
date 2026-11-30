@@ -15,7 +15,7 @@ public final class PermissionManager {
 
     public boolean hasPermission(ServerPlayer player, String permission) {
         if (permission == null || permission.trim().isEmpty()) {
-            return true;
+            return false;
         }
         if (player == null) {
             return false;

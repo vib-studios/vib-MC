@@ -57,8 +57,8 @@ public abstract class Entity {
 
     public void setRotation(float yaw, float pitch) {
         validateRotation(yaw, pitch);
-        this.yaw = yaw;
-        this.pitch = pitch;
+        this.yaw = wrapYaw(yaw);
+        this.pitch = clampPitch(pitch);
     }
 
     public void setPositionAndRotation(double x, double y, double z, float yaw, float pitch) {
@@ -67,8 +67,8 @@ public abstract class Entity {
         this.x = x;
         this.y = y;
         this.z = z;
-        this.yaw = yaw;
-        this.pitch = pitch;
+        this.yaw = wrapYaw(yaw);
+        this.pitch = clampPitch(pitch);
     }
 
     private static void validatePosition(double x, double y, double z) {
@@ -82,6 +82,17 @@ public abstract class Entity {
         if (!Float.isFinite(yaw) || !Float.isFinite(pitch)) {
             throw new IllegalArgumentException("Invalid entity rotation");
         }
+    }
+
+    private static float wrapYaw(float yaw) {
+        float wrapped = yaw % 360.0f;
+        if (wrapped > 180.0f) wrapped -= 360.0f;
+        else if (wrapped < -180.0f) wrapped += 360.0f;
+        return wrapped;
+    }
+
+    private static float clampPitch(float pitch) {
+        return Math.max(-90.0f, Math.min(90.0f, pitch));
     }
 
     public float getHealth() { return health; }

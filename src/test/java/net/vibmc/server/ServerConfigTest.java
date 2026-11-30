@@ -76,4 +76,24 @@ class ServerConfigTest {
 
         assertThrows(IOException.class, () -> ServerConfig.load(configPath));
     }
+
+    @Test
+    void levelTypeNormalizesFlatAliasesAndFallsBackToDefault() throws IOException {
+        Path configPath = temporaryDirectory.resolve("level-type.properties");
+        String[] flatAliases = {"flat", "FLAT", "superflat", "minecraft:flat", "minecraft:superflat"};
+        for (String alias : flatAliases) {
+            writeLevelType(configPath, alias);
+            assertEquals("flat", ServerConfig.load(configPath).levelType(), alias);
+        }
+
+        String[] defaultValues = {"default", "minecraft:default", "nether", ""};
+        for (String value : defaultValues) {
+            writeLevelType(configPath, value);
+            assertEquals("default", ServerConfig.load(configPath).levelType(), value);
+        }
+    }
+
+    private static void writeLevelType(Path configPath, String value) throws IOException {
+        Files.write(configPath, ("level-type=" + value + "\n").getBytes(StandardCharsets.ISO_8859_1));
+    }
 }
