@@ -106,10 +106,10 @@ public class ServerPlayer extends Entity {
     public void forceClose(){if(channel().isOpen())channel().close();}
 
     public void spawnAtSpawn() {
-        int[] spawn;
-        int[] structureSpawn = net.vibmc.world.gen.vanilla.structure.VanillaStructureRegistry.spawnPoint(getWorld());
-        if (structureSpawn != null) spawn = getWorld().findDrySpawn(structureSpawn[0],structureSpawn[1],24);
-        else spawn = getWorld().findDrySpawn(8, 8, 64);
+        // Resolving the first vanilla structure spawn can scan tens of thousands of placement
+        // cells and is far too slow to do while a client waits for its first play packet.
+        // Use the nearby world origin instead; findImmediateSpawn keeps the lookup bounded.
+        int[] spawn = getWorld().findImmediateSpawn(8, 8);
         this.x = spawn[0] + 0.5;
         this.z = spawn[1] + 0.5;
         this.y = getWorld().findSafeSpawnY(spawn[0], spawn[1]);

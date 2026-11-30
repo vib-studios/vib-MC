@@ -34,6 +34,18 @@ class SpawnSafetyTest {
     }
 
     @Test
+    void immediateSpawnDoesNotSearchForADistantContinent() {
+        World world = new World(OCEAN_SEED, "immediate-ocean-spawn");
+
+        int[] spawn = world.findImmediateSpawn(OCEAN_X, OCEAN_Z);
+
+        assertTrue(Math.abs(spawn[0] - OCEAN_X) <= 8 && Math.abs(spawn[1] - OCEAN_Z) <= 8,
+                "the immediate spawn must stay in the local search area");
+        assertTrue(world.isDryStandingColumn(spawn[0], spawn[1]),
+                "the immediate spawn must be dry");
+    }
+
+    @Test
     void dryPlatformReplacesTheWaterAboveALandlessColumn() {
         World world = new World(OCEAN_SEED, "ocean-platform");
 

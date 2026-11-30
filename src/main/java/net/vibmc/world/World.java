@@ -467,6 +467,19 @@ public class World {
         return new int[]{x, z};
     }
 
+    /**
+     * Bounded spawn lookup for player joins. The general {@link #findDrySpawn(int, int, int)}
+     * deliberately widens across the world, which can generate enough terrain to time a client
+     * out while login is still waiting. Prefer nearby dry land and fall back to a small local
+     * platform instead of projecting to a distant continent.
+     */
+    public int[] findImmediateSpawn(int x, int z) {
+        int[] near = scanDrySpawn(x, z, 8);
+        if (near != null) return near;
+        if (environment == WorldEnvironment.OVERWORLD) createDryPlatform(x, z);
+        return new int[]{x, z};
+    }
+
     /** Block-accurate scan; null when every column in range is wet or obstructed. */
     private int[] scanDrySpawn(int x, int z, int radius) {
         int bestX = 0;
