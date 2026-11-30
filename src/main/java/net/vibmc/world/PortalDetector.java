@@ -31,7 +31,9 @@ public final class PortalDetector {
         if (!Blocks.isNamed(frame, "end_portal_frame")
                 || !frame.hasProperty(StateValue.EYE)
                 || frame.isEye()) return Collections.emptyList();
-        world.setBlockAt(x,y,z,Blocks.state("end_portal_frame", "eye", "true", "facing", "north"));
+        WrappedBlockState activated = frame.clone();
+        activated.setEye(true);
+        world.setBlockAt(x,y,z,activated);
         for(int minX=x-4;minX<=x;minX++) for(int minZ=z-4;minZ<=z;minZ++) {
             boolean valid=true;
             for(int i=1;i<=3;i++) valid &= filled(world,minX+i,y,minZ) && filled(world,minX+i,y,minZ+4)

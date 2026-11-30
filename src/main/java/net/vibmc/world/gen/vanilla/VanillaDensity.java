@@ -12,6 +12,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Evaluates the 26.3 Overworld density-function graph directly from the shipped
@@ -25,10 +26,12 @@ public final class VanillaDensity {
     /** Nether noise settings use the legacy random source for blended terrain noise. */
     private final boolean legacyRandomSource;
     private final Map<String, JsonElement> rawFunctions = new HashMap<>();
-    private final Map<String, Node> nodeCache = new HashMap<>();
+    // Chunks share one graph during concurrent generation: everything mutated while sampling
+    // must be safe for concurrent reads, and eviction must not clear another thread's entries.
+    private final Map<String, Node> nodeCache = new ConcurrentHashMap<>();
     private final Map<String, NoiseDef> noiseDefs = new HashMap<>();
-    private final Map<String, NormalNoise> noises = new HashMap<>();
-    private final Map<NoiseKey, Double> noiseSamples = new HashMap<>();
+    private final Map<String, NormalNoise> noises = new ConcurrentHashMap<>();
+    private final Map<NoiseKey, Double> noiseSamples = new ConcurrentHashMap<>();
 
     public VanillaDensity(long seed) {
         this(seed, false);
@@ -127,8 +130,8 @@ public final class VanillaDensity {
         JsonElement raw = rawFunctions.get(id);
         if (raw == null) throw new IllegalStateException("unknown density function " + id);
         Node parsed = parse(raw);
-        nodeCache.put(id, parsed);
-        return parsed;
+        Node existing = nodeCache.putIfAbsent(id, parsed);
+        return existing != null ? existing : parsed;
     }
 
     private Node parse(JsonElement element) {
@@ -371,8 +374,8 @@ public final class VanillaDensity {
         if (cached != null) return cached;
         double value = noise(name).getValue(x, y, z);
         if (noiseSamples.size() > 200_000) noiseSamples.clear();
-        noiseSamples.put(key, value);
-        return value;
+        Double existing = noiseSamples.putIfAbsent(key, value);
+        return existing != null ? existing : value;
     }
 
     private NormalNoise noise(String name) {
@@ -382,8 +385,8 @@ public final class VanillaDensity {
         if (def == null) throw new IllegalStateException("unknown noise " + name);
         NormalNoise created = NormalNoise.createFromRandom(splitter.fromHashOf(name),
                 def.baseOctave, def.baseAmplitude, def.octaveCount, def.normalize, def.modifiers);
-        noises.put(name, created);
-        return created;
+        NormalNoise existing = noises.putIfAbsent(name, created);
+        return existing != null ? existing : created;
     }
 
     private static double quarterNegative(double value) {
@@ -440,7 +443,7 @@ public final class VanillaDensity {
 
     private final class MemoNode implements Node {
         private final Node inner;
-        private final Map<Coord, Double> cache = new HashMap<>();
+        private final Map<Coord, Double> cache = new ConcurrentHashMap<>();
 
         MemoNode(Node inner) {
             this.inner = inner;
@@ -453,8 +456,8 @@ public final class VanillaDensity {
             if (cached != null) return cached;
             double value = inner.eval(x, y, z);
             if (cache.size() > 8192) cache.clear();
-            cache.put(key, value);
-            return value;
+            Double existing = cache.putIfAbsent(key, value);
+            return existing != null ? existing : value;
         }
     }
 

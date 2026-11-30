@@ -41,6 +41,8 @@ public class World {
             new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentHashMap<Long, Integer> netherSurfaceCache =
             new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentHashMap<Long, net.vibmc.world.gen.vanilla.VanillaAquifer> aquifers =
+            new java.util.concurrent.ConcurrentHashMap<>();
     private final boolean generateStructures;
     private final String levelType;
     private volatile long worldTime;
@@ -83,7 +85,7 @@ public class World {
                 ? new net.vibmc.world.gen.vanilla.VanillaDensity(seed)
                 : null;
         this.overworldBiomes = this.overworldDensity != null
-                ? new net.vibmc.world.gen.vanilla.VanillaBiomeSource(seed)
+                ? new net.vibmc.world.gen.vanilla.VanillaBiomeSource(this.overworldDensity)
                 : null;
         boolean nether = environment == WorldEnvironment.NETHER;
         this.netherDensity = nether
@@ -136,6 +138,11 @@ public class World {
             throw new IllegalStateException("Nether biomes requested for " + environment);
         }
         return netherBiomes;
+    }
+
+    /** One aquifer per seed, shared by every chunk generated in this world. */
+    public net.vibmc.world.gen.vanilla.VanillaAquifer aquiferFor(long seed) {
+        return aquifers.computeIfAbsent(seed, net.vibmc.world.gen.vanilla.VanillaAquifer::new);
     }
 
     /** Shared nether terrain object for every chunk in this world. */
