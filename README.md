@@ -7,7 +7,6 @@
 [![Vibecoded](https://img.shields.io/badge/Vibecoded-ff69b4?style=for-the-badge)]()
 [![Minecraft](https://img.shields.io/badge/Minecraft-1.8--26.3-blue?style=for-the-badge&logo=minecraft)]()
 [![License: LGPL--3.0](https://img.shields.io/badge/License-LGPL--3.0-blue?style=for-the-badge)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.8.0-blue?style=for-the-badge)](#version-history)
 [![Rolling Release](https://img.shields.io/badge/release-rolling%20latest-blue?style=for-the-badge)](https://github.com/vib-studios/vib-MC/releases/latest)
 
 **vibed into existence** — a Minecraft server made entirely by AI, one prompt at a time.
@@ -18,7 +17,7 @@
 
 ---
 
-`vib-MC` is a Minecraft Java Edition server implementation built from scratch through AI-assisted/vibecoded development — no vanilla code, no Bukkit fork, just prompts, one at a time. It started as an experiment in "can this even connect", and it is now a real, playable server: clients from **Minecraft 1.8 through 26.3** (excluding 1.16, 1.16.1 and 1.19.3) can join the same server, walk around persistent procedurally generated worlds, and — as of v0.8.0 — actually play survival.
+`vib-MC` is a Minecraft Java Edition server implementation built from scratch through AI-assisted/vibecoded development — no vanilla code, no Bukkit fork, just prompts, one at a time. It started as an experiment in "can this even connect", and it is now a real, playable server: clients from **Minecraft 1.8 through 26.3** (excluding 1.16, 1.16.1 and 1.19.3) can join the same server, walk around persistent procedurally generated worlds, and actually play survival.
 
 The project focuses on experimenting with Minecraft server internals, custom world generation, persistence, multiplayer, plugins, and making the server easy to extend.
 
@@ -26,7 +25,7 @@ vib-MC is a hobby/experimental project and is not intended to replace mature ser
 
 ## Releases
 
-vib-MC ships as a **rolling release**. Every push to `main` rebuilds and republishes a single `latest` release, so the download link never changes. The current snapshot is **v0.8.0**; older `vX.Y.Z` tags are kept as history:
+vib-MC ships as a **rolling release**. Every push to `main` rebuilds and republishes a single `latest` release, so the download link never changes. Older `vX.Y.Z` tags are kept as history:
 
 ```text
 https://github.com/vib-studios/vib-MC/releases/latest/download/vib-mc.jar
@@ -34,9 +33,9 @@ https://github.com/vib-studios/vib-MC/releases/latest/download/vib-mc.jar
 
 Grab `vib-mc.jar` from the [latest release](https://github.com/vib-studios/vib-MC/releases/latest). The `vX.Y.Z` tags further down are kept as history from before the switch.
 
-## Current build — v0.8.0
+## Current build
 
-**v0.8.0 is where vib-MC stops being a world you look at and becomes one you can play.** Blocks drop what you break, tools wear out, sand and gravel fall, water and lava flow, leaves decay, and ore generates in veins. You can starve, drown, suffocate, burn and fall — and heal again when you are fed. Crafting works in your inventory and at a crafting table, furnaces smelt, chests keep 27 slots across restarts, armour reduces damage, and PvP hits back with knockback. Players see each other on modern clients, and the death screen names the actual cause. Blocks, damage and deaths finally make sounds.
+**The current build is where vib-MC stops being a world you look at and becomes one you can play.** Blocks drop what you break, tools wear out, sand and gravel fall, water and lava flow, leaves decay, and ore generates in veins. You can starve, drown, suffocate, burn and fall — and heal again when you are fed. Crafting works in your inventory and at a crafting table, furnaces smelt, chests keep 27 slots across restarts, armour reduces damage, and PvP hits back with knockback. Players see each other on modern clients, and the death screen names the actual cause. Blocks, damage and deaths finally make sounds.
 
 Mobs now share the world with you: zombies, skeletons, creepers, spiders, Endermen, blazes, ghasts, magma cubes, passive animals, and the Ender Dragon in the End. They chase, attack, take damage, drop visible items you can pick up, and are simulated server-side. vib-MC is not a Vanilla or Paper replacement, and not every Minecraft mechanic is implemented, but the survival loop is real.
 
@@ -321,7 +320,6 @@ Before the switch to rolling releases, vib-MC published fixed version tags. Thos
 | ✅ | v0.0.6 - PacketEvents & Netty based networking w/ multi-version |
 | ✅ | v0.0.6-hotfix.1 |
 | ✅ | v0.0.7 - survival: drops, physics, hunger, crafting, smelting, storage, combat |
-| 🚀 | **v0.8.0 - vanilla worldgen parity, Kotlin DSL build, Gradle 9.9.3** |
 
 ## Vanilla worldgen data
 
