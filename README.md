@@ -25,11 +25,7 @@ vib-MC is a hobby/experimental project and is not intended to replace mature ser
 
 ## Releases
 
-<<<<<<< HEAD
-vib-MC ships as a **rolling release**. Every push to `main` rebuilds and republishes a single `latest` release, so the download link never changes. Older `vX.Y.Z` tags are kept as history:
-=======
 vib-MC ships as a **rolling release**. There are no fixed version releases any more: every push to `main` rebuilds and republishes a single `latest` release, so the download link never changes:
->>>>>>> parent of 4601a45 (Merge pull request #13 from vib-studios/arena/01a0c9ea-vib-mc)
 
 ```text
 https://github.com/vib-studios/vib-MC/releases/latest/download/vib-mc.jar
